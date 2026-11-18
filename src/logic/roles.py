@@ -81,6 +81,10 @@ class Capability(str, Enum):
     # while the MES folder is unreachable, or dismiss the "not transferred" warning.
     AUTHORIZE_MES_OFFLINE = "authorize_mes_offline"
     VIEW_XML_TRANSFERS = "view_xml_transfers"     # XML transfer status and log (read-only)
+    # 3316G serial numbers (Connections > Load modules): choosing each channel's
+    # S/N from the approved list, and adding/deleting entries of that list.
+    SELECT_LOAD_SERIALS = "select_load_serials"
+    MANAGE_LOAD_SERIALS = "manage_load_serials"
 
 
 _OPERATOR: frozenset[Capability] = frozenset(
@@ -106,6 +110,9 @@ _MAINTENANCE: frozenset[Capability] = frozenset(
         Capability.VIEW_TRACE_LOG,
         Capability.AUTHORIZE_MES_OFFLINE,
         Capability.VIEW_XML_TRANSFERS,
+        # Swaps a module and records which one is fitted, but only from the
+        # Admin's list, so a typo cannot reach the reports.
+        Capability.SELECT_LOAD_SERIALS,
     }
 )
 

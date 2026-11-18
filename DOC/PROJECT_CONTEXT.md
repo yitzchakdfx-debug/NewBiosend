@@ -138,6 +138,8 @@ worker.
 | `EDIT_LIMITS` / `EDIT_TEMPLATES` | ✗ | ✗ | ✓ |
 | `MANAGE_VERSIONS` / `MANAGE_USERS` | ✗ | ✗ | ✓ |
 | `VIEW_AUDIT_LOG` / `EDIT_CONNECTIONS` | ✗ | ✗ | ✓ |
+| `SELECT_LOAD_SERIALS` (choose each channel's load S/N from the list) | ✗ | ✓ | ✓ |
+| `MANAGE_LOAD_SERIALS` (add/delete entries of the S/N list) | ✗ | ✗ | ✓ |
 
 Maintenance is **not** a superset of Operator. Per spec Rev.1.1 §1.1.4.3 it
 gains diagnostic access (single-step execution, measured detail, trace) but
@@ -569,6 +571,16 @@ single-unit default in the engine, `_switch_all_loads_off`) uses
 `load_serials()` / `serial_for()`, so the report — PDF "CH2 / <S/N>", XML
 `<ChannelID>` — shows the Admin's value from the next run, no restart.
 `LOAD_SERIALS` still sets the channel count.
+
+**Approved load S/N list** (2026-11-18). Each channel's S/N is now a drop-down
+filled from a list stored as JSON under `__load_serial_list__`
+(`load_serials.serial_list()`; values already on a channel are always included,
+so a station set up earlier keeps its S/N). The Admin adds and deletes list
+entries in Connections (an entry chosen on a channel cannot be deleted; no S/N
+may be on two channels). Maintenance gets `SELECT_LOAD_SERIALS`: the
+Connections menu opens the same dialog showing only "Load modules", where it can
+swap modules between channels but cannot type a new number, so a typo cannot
+reach a report. Every change is audit-logged.
 
 **Every engine and exit load-off is read back** (2026-10-18). A station run with
 three units logged "Load off confirmed" for each while all three loads stayed on:

@@ -48,6 +48,10 @@ XML_DIR_KEY = "__xml_dir__"
 #: it next time (see `MainWindow._load_latest_version`).
 LAST_TEST_KEY = "__last_test_version__"
 
+#: The approved 3316G serial numbers (a JSON list) that each channel's S/N is
+#: chosen from. Admin adds and deletes entries; Maintenance only picks from it.
+LOAD_SERIAL_LIST_KEY = "__load_serial_list__"
+
 
 def load_serial_key(slot: int) -> str:
     """Database key of the Admin-entered S/N of the load module on channel `slot`."""

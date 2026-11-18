@@ -268,7 +268,8 @@ class MainWindow(QMainWindow):
             if self._can(Capability.MANAGE_USERS):
                 users_menu.addAction("&User Management...", self.open_user_management)
 
-        if self._can(Capability.EDIT_CONNECTIONS):
+        # Maintenance opens the same dialog but sees only the load module S/Ns.
+        if self._can(Capability.EDIT_CONNECTIONS) or self._can(Capability.SELECT_LOAD_SERIALS):
             conn_menu = menu.addMenu("C&onnections")
             conn_menu.addAction("&Instrument Setup...", self.open_connections_dialog)
 
@@ -374,11 +375,12 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def open_connections_dialog(self) -> None:
-        if not self._can(Capability.EDIT_CONNECTIONS):
+        if not (self._can(Capability.EDIT_CONNECTIONS) or self._can(Capability.SELECT_LOAD_SERIALS)):
             return
         ConnectionsDialog(
             username=str(self._user_info.get("username", "")),
             employee_id=str(self._user_info.get("employee_id", "")),
+            role=self._current_role(),
             parent=self,
         ).exec()
 
