@@ -582,6 +582,11 @@ Connections menu opens the same dialog showing only "Load modules", where it can
 swap modules between channels but cannot type a new number, so a typo cannot
 reach a report. Every change is audit-logged.
 
+**Exit load-off runs once per window** (2026-11-18). Log out called
+`_shutdown_threads()` and then `close()`, whose `closeEvent` called it again:
+with no load reachable the "LOAD MAY STILL BE ON" box appeared twice. A
+`_shutdown_done` flag now makes it run once, whichever way the window closes.
+
 **Every engine and exit load-off is read back** (2026-10-18). A station run with
 three units logged "Load off confirmed" for each while all three loads stayed on:
 a write over TCP "succeeds" even when the instrument has stopped processing

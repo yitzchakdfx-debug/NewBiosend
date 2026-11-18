@@ -2004,6 +2004,12 @@ class MainWindow(QMainWindow):
             self.append_trace("Stopping sequence...")
 
     def _shutdown_threads(self) -> None:
+        # Once per window: Log out runs this and then close(), whose closeEvent
+        # ran it again, so with no load reachable the operator got the "LOAD
+        # MAY STILL BE ON" box twice (and the load was contacted twice).
+        if getattr(self, "_shutdown_done", False):
+            return
+        self._shutdown_done = True
         # try/finally: the exit load-off must run whatever goes wrong above.
         # A stale (deleted) report worker once raised here, and the close then
         # skipped _release_load_on_exit entirely.
