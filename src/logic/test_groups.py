@@ -31,8 +31,6 @@ from logic.models import TestStep
 
 POLARITY_TEST_NAME = "Polarity Check"
 
-_UOM_SHORT = {"min": "m", "minute": "m", "minutes": "m", "s": "s", "sec": "s", "ms": "ms", "hr": "h"}
-
 
 @dataclass
 class TestGroup:
@@ -84,15 +82,11 @@ def _detail(group: TestGroup, expected: str, is_led: bool, polarity_settle_s: fl
     if ohms:
         # As written in the script ("2.0", "5.76"), matching the spec's wording.
         parts.append(f"{mode + ' ' if mode else ''}{ohms} Ω")
+    # Time-step labels only (customer GUI review LIM-008): the times themselves
+    # are set and shown in the Limits screen and printed in the report.
     points = _time_points(group.steps)
-    if len(points) == 1:
-        value, uom = points[0]
-        parts.append(f"t1 @ {value} {uom}".strip())
-    elif points:
-        parts.append(" · ".join(
-            f"t{i} {value}{_UOM_SHORT.get(uom.strip().lower(), uom)}"
-            for i, (value, uom) in enumerate(points, start=1)
-        ))
+    if points:
+        parts.append(" · ".join(f"t{i}" for i in range(1, len(points) + 1)))
     return " - ".join(parts)
 
 

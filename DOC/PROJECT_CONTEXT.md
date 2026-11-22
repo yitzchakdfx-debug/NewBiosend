@@ -229,13 +229,13 @@ Three consequences worth knowing:
     every channel reads back off, says so ("Load communication restored").
 * **No Unit column in the PDF** (2026-10-28). A merged point has four units,
   so the default `detail_columns` drop "Unit" and the unit is printed with
-  the value ("24 V", "1 pass"); `read_pdf_template` migrates a saved template
+  the value ("24 V"; the LED answer as "Yes"/"No"); `read_pdf_template` migrates a saved template
   whose columns are exactly the old default. The CSV re-inserts a Unit column
   after Value so its values stay plain numbers. An admin who adds a Unit
   column back gets the old layout.
 * **On-screen and report text uses a plain hyphen `-`** (2026-10-18), not the
   em/en dash (`—`/`–`), at the user's request — including the "empty cell"
-  marker in the limits editor (`_locked_dash`; `_get_text` treats `-` as empty).
+  marker in the limits editor (`NA`; `_get_text` treats `-` as empty).
   Comments and docstrings are unaffected.
 * **Every role gets measurements.** `write_pdf_report` no longer consults
   `VIEW_MEASURED_DETAIL`; Appendix A requires measured values with no role
@@ -582,6 +582,23 @@ Connections menu opens the same dialog showing only "Load modules", where it can
 swap modules between channels but cannot type a new number, so a typo cannot
 reach a report. Every change is audit-logged.
 
+**Limits screen reworked after the customer's GUI review** (2026-11-22, items
+LIM-001..011 of J&J's "GUI Review Feedback"). Min/Max replace Low/High (the
+wording of every other screen and report); the duration is a **Time (min)**
+column, the time from the start of the test (1, 5, 15, 30), stored as each
+step's `Delay` difference, with the `TimePoint` caption and the time in the step
+names following it; **Add time point / Remove last time point** per load test
+(the engine, PDF and XML already handle any number of points - an added point
+appears as `Measurement4` in the CAMSTAR XML; the MES schema delivered with
+the program allows Measurement1..20 and a report with Low Load t2 + Burn-In t4
+validates against it, so the editor caps a test at 20 points). The Polarity Check is shown as a fixed, read-only row (expected
+result Positive). Not-applicable cells show "-"; Unit is display only (Ω for
+the setpoint). Save lists the changes, proposes the next version name and asks
+**Save and activate** or **Save only**; nothing changed means no version;
+Cancel with changes asks first. The LED answer is shown as Yes/No (not
+"1 pass") with "-" limits on screen, PDF and CSV; the test list detail shows
+t1 · t2 · t3 without times.
+
 **Exit load-off runs once per window** (2026-11-18). Log out called
 `_shutdown_threads()` and then `close()`, whose `closeEvent` called it again:
 with no load reachable the "LOAD MAY STILL BE ON" box appeared twice. A
@@ -834,8 +851,10 @@ without `Report` (a Setup) joins the test after it, `Always` steps are never
 listed and always run, and a visible step without `Report` (older scripts) is
 its own row. The engine-run Polarity Check gets a synthetic row after the LED
 test; it is fixed (not uncheckable) because production always runs that gate.
-Each row has a detail line — CR Ω from the Setup's `setresistance`, time points
-from `TimePoint`, expected text from the PDF template — so it follows edits.
+Each row has a detail line — CR Ω from the Setup's `setresistance`, the
+time-step labels (t1 · t2 · t3; the times themselves were dropped on the
+customer's GUI review, LIM-008, and are shown in the Limits screen), expected
+text from the PDF template — so it follows edits.
 
 Selection is by whole test only. `_selected_test_names()` expands the ticked
 tests into their steps plus the teardown, so the engine receives exactly what it
@@ -1114,7 +1133,7 @@ LOAD_RESISTANCE_50W_OHM   # 12.5 — legacy scripts still named "50W"
 | §1.1.7.1 Polarity = voltage readback, load OFF | the engine's `_check_polarity` gate, which issues its own `loadoff` and waits `_POLARITY_SETTLE_MS` (3 s) immediately before reading — not a script step, so the load-off and settle cannot be reordered away from the measurement |
 | §1.1.7.2 Low Load 100 W @ **5.76 Ω**, monitored for the full minute | `:Low Load 100W Setup` `setresistance 5.76`; `Delay 60000 22.8 25.2` |
 | §1.1.7.3 Burn-In @ **2.0 Ω**, monitored across 30 min, t1/t2/t3 | `:Burn-In 300W Setup` `setresistance 2.0`; `Delay <ms> 22.8 25.2` on each voltage step |
-| §1.1.7.2/3 Note 2 — adjustable duration, limits, resistance | `ui/views/limits_editor_dialog.py` (Delay / Low / High / Value columns) |
+| §1.1.7.2/3 Note 2 — adjustable duration, limits, resistance | `ui/views/limits_editor_dialog.py` (Time (min) / Min / Max / Value columns, Add/Remove time point) |
 | Appendix A — Resistance recorded for Low Load and all Burn-In points | `Resistance Measurement` steps using `getresistance` |
 | Appendix B — exact nested XML | `logic/report_xml.py` + the `Report`/`Quantity`/`Measurement`/`TimePoint` directives |
 | Appendix A test numbering (LED 1, Polarity 2, Low Load 3, Burn-In 4) | `report_xml.group_by_report_test()` — one spec-pinned ordering shared by the XML and the PDF. Deliberately not derived from row order: the Polarity row comes from an engine gate, not a script step, so its recorded position depends on where that gate fires |

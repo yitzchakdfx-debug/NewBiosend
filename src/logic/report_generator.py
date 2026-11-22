@@ -313,10 +313,29 @@ HIDDEN_LIMIT_TESTS = frozenset({"Polarity Check"})
 HIDDEN_LIMIT_TEXT = "-"
 
 
+#: The `Unit` of a Yes/No step (the LED check): its 1/1 limits only encode
+#: "answered Yes". "pass" is the outcome, not a unit, so such a row shows its
+#: answer and "-" for Min, Max and Unit (customer GUI review LIM-005).
+YES_NO_UNIT = "pass"
+
+
+def is_yes_no(row: dict[str, Any]) -> bool:
+    """True for an operator-answered Yes/No result such as the LED check."""
+    return str(row.get("unit", "") or "").strip().lower() == YES_NO_UNIT
+
+
+def yes_no_text(value: Any) -> str:
+    """The answer of a Yes/No result: "Yes" (1) or "No"."""
+    try:
+        return "Yes" if float(value) >= 1 else "No"
+    except (TypeError, ValueError):
+        return "No"
+
+
 def limits_hidden(row: dict[str, Any], test_name: str = "") -> bool:
     """True if this result's Min/Max are not shown."""
     names = {str(row.get("report_test", "")), str(row.get("test_name", "")), str(test_name)}
-    return bool(names & HIDDEN_LIMIT_TESTS)
+    return bool(names & HIDDEN_LIMIT_TESTS) or is_yes_no(row)
 
 
 def _row_cells(
@@ -329,12 +348,17 @@ def _row_cells(
 ) -> list[Any]:
     """Render one results row in the column order the template specifies."""
     status = "N/A" if skipped else ("PASS" if ok else "FAIL")
-    # Without a Unit column the unit rides with the value: "24 V", "1 pass".
+    # Without a Unit column the unit rides with the value: "24 V".
     unit_in_value = all(field != "unit" for _, field in columns)
+    yes_no = is_yes_no(row)
     cells: list[Any] = []
     for _, field in columns:
         if field == "test_name":
             cells.append(Paragraph(escape(str(row.get("test_name", ""))), styles["Normal"]))
+        elif field == "value" and yes_no:
+            cells.append("" if skipped else yes_no_text(row.get("value")))
+        elif field == "unit" and yes_no:
+            cells.append("" if skipped else HIDDEN_LIMIT_TEXT)
         elif field == "value" and unit_in_value and "value_text" not in row:
             unit = str(row.get("unit", "")).strip()
             unit = "Ω" if unit.lower() == "ohm" else unit
@@ -620,8 +644,11 @@ def _write_csv(
                     cells.append(str(row.get("test_name", "")))
                 elif field == "result":
                     cells.append(status)
+                elif field == "value" and is_yes_no(row):
+                    cells.append("" if skipped else yes_no_text(row.get("value")))
                 elif field == "unit":
-                    cells.append("" if skipped else str(row.get("unit", "")))
+                    unit = HIDDEN_LIMIT_TEXT if is_yes_no(row) else str(row.get("unit", ""))
+                    cells.append("" if skipped else unit)
                 elif field in ("min", "max") and limits_hidden(row):
                     cells.append(HIDDEN_LIMIT_TEXT)
                 else:

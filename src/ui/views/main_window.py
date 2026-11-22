@@ -53,7 +53,9 @@ from logic.report_templates import read_pdf_template
 from logic.test_groups import TestGroup, always_step_names, build_test_groups
 from ui.report_worker import ReportWorker
 from logic.models import ScriptDocument, TestResultPayload
-from logic.report_generator import HIDDEN_LIMIT_TEXT, limits_hidden, sanitize_path_segment
+from logic.report_generator import (
+    HIDDEN_LIMIT_TEXT, is_yes_no, limits_hidden, sanitize_path_segment, yes_no_text,
+)
 from logic.roles import Capability, can
 from logic.script_manager import ScriptManager, ScriptParseError
 from logic.secure_logger import get_secure_logger
@@ -435,6 +437,13 @@ class MainWindow(QMainWindow):
             return
         version, content = saved
         test_name = self._catalog_test_name or self._active_script_path.stem
+        if not dialog.activate_requested():
+            # "Save only": stored for later, the active test stays as it is.
+            self.append_trace(
+                f"Limits saved as {test_name} {version}; "
+                f"{test_name} {getattr(self, '_catalog_version', '')} stays active."
+            )
+            return
         version_id = next(
             (
                 int(v["id"]) for v in DatabaseManager().list_test_versions()
@@ -442,8 +451,8 @@ class MainWindow(QMainWindow):
             ),
             None,
         )
-        # The new version becomes the active test at once, so the next run and
-        # its report are that version (not the one the editor was opened on).
+        # "Save and activate": the new version becomes the active test at once,
+        # so the next run and its report are that version.
         self._activate_catalog_content(
             test_name, version, self._catalog_uut_type, content, version_id
         )
@@ -2220,7 +2229,10 @@ class MainWindow(QMainWindow):
 
         if is_measurement:
             unit_str = result["unit"]
-            val_str = f"{_format_measurement(result['value'])} {unit_str}".rstrip()
+            if is_yes_no(result):  # the LED check: its answer, not "1 pass"
+                val_str = yes_no_text(result["value"])
+            else:
+                val_str = f"{_format_measurement(result['value'])} {unit_str}".rstrip()
             if limits_hidden(result, test_name):
                 min_str = max_str = HIDDEN_LIMIT_TEXT
             else:
