@@ -599,6 +599,22 @@ Cancel with changes asks first. The LED answer is shown as Yes/No (not
 "1 pass") with "-" limits on screen, PDF and CSV; the test list detail shows
 t1 · t2 · t3 without times.
 
+**Removing an added Low Load point restores the singular XML form, also after
+a save** (2026-11-24, found by QA test A15 in the simulator). Low Load is
+written as one `<MeasuredOutput>`; adding t2 numbers it
+(`<MeasuredOutputs><Measurement1/2>`). The editor knew the original form only
+for the session it was opened in, so: add t2, save, reopen Limits, remove t2 →
+Low Load stayed `<MeasuredOutputs><Measurement1>` (`Voltage1`...), valid
+against the XSD but not the Appendix B shape a CAMSTAR mapping may read. Now
+`_add_time_point` marks the steps that were singular with `SingleForm`
+(`TestStep.report_single_form`, written to the `.tst`, inherited by the added
+copies), the editor's `_single_form` set includes any test with that mark, and
+`_remove_time_point` returning to one point sets `report_index = 0` and clears
+the mark - the `.tst` is then identical to the original. Burn-In (numbered from
+the start) is never marked. A version saved by the RC4 build of 22-Nov with
+the numbered Low Load carries no mark; select the original version instead of
+editing it.
+
 **Exit load-off runs once per window** (2026-11-18). Log out called
 `_shutdown_threads()` and then `close()`, whose `closeEvent` called it again:
 with no load reachable the "LOAD MAY STILL BE ON" box appeared twice. A

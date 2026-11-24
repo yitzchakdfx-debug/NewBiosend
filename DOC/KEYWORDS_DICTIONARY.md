@@ -65,11 +65,13 @@ working unchanged.
 | `Quantity`    | `Quantity <name>`             | Which typed sub-element: `Voltage`, `Current`, `Power`, or `Resistance`. Omit for a step that contributes only a Pass/Fail `<Result>` (e.g. the LED check). The unit of measure is fixed by the schema, **not** taken from `Unit`. |
 | `Measurement` | `Measurement <n>`             | Places the step in `<MeasuredOutputs><Measurement{n}>` with its tags suffixed `n` (`<Voltage1>`). **Omit** to place it in a singular `<MeasuredOutput>` with unsuffixed tags. Indices must start at 1 with no gaps. |
 | `TimePoint`   | `TimePoint <value> <uom>`     | Emits `<Time>` for the measurement block, e.g. `TimePoint 5 min`. Only needed on one step per block. |
+| `SingleForm`  | `SingleForm`                  | Written by the Limits screen, not by hand. Marks the steps of a test that was in the singular `<MeasuredOutput>` form before time points were added to it (Low Load). When its points are removed again down to one — also in a later session, after the version was saved — the screen drops `Measurement` and `SingleForm`, so the XML is back to `<MeasuredOutput>`. No effect on the run, PDF or XML. |
 
-Rejected at parse time: a `Quantity`/`Measurement`/`TimePoint` without a
-`Report`; an unknown quantity; two steps mapping to the same
-test+index+quantity; non-consecutive `Measurement` indices; and a test that
-mixes numbered and unnumbered measurements.
+Rejected at parse time: a `Quantity`/`Measurement`/`TimePoint`/`SingleForm`
+without a `Report`; a `SingleForm` without `Measurement` (an unnumbered step
+is already singular) or with an argument; an unknown quantity; two steps
+mapping to the same test+index+quantity; non-consecutive `Measurement`
+indices; and a test that mixes numbered and unnumbered measurements.
 
 Steps with no `Report` directive are absent from the XML report. That is
 deliberate for the engine's own fixture checks (Input Connection Check,

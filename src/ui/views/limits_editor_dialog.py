@@ -439,10 +439,14 @@ class LimitsEditorDialog(QDialog):
         #: Index in `_orig_steps` of each step in `_all_steps` (None = added).
         self._origin: list[int | None] = list(range(len(self._all_steps)))
         self._orig_content = self._serialize_steps(self._orig_steps)
-        #: Tests written in the singular XML form (no Measurement index).
+        #: Tests written in the singular XML form (no Measurement index), now
+        #: or before time points were added to them (`SingleForm` in the .tst,
+        #: which outlives this session: the form is restored even when the
+        #: points are removed after the version was saved and reopened).
         self._single_form = {
             test for test in timed_tests(self._orig_steps)
             if all(not s.report_index for s in self._orig_steps if s.report_test == test)
+            or any(s.report_single_form for s in self._orig_steps if s.report_test == test)
         }
         self._rows: list[_RowDesc] = build_rows(self._all_steps)
         # Table row of each `_rows` entry; group heading rows sit in between.
@@ -908,9 +912,15 @@ class LimitsEditorDialog(QDialog):
         number = len(points) + 1
 
         if len(points) == 1:
-            # The singular XML form has no index; numbered from now on.
+            # The singular XML form has no index; numbered from now on. A step
+            # that was singular remembers it (SingleForm, written to the .tst),
+            # and the copies below inherit it, so _remove_time_point restores
+            # the form even after this version is saved and reopened.
             for k in points[0]:
-                self._all_steps[k].report_index = 1
+                step = self._all_steps[k]
+                if not step.report_index:
+                    step.report_single_form = True
+                step.report_index = 1
 
         copies = [copy.deepcopy(self._all_steps[k]) for k in points[-1]]
         timed_copy: TestStep | None = None
@@ -944,6 +954,7 @@ class LimitsEditorDialog(QDialog):
         if len(remaining) == 1 and test in self._single_form:
             for k in remaining[0]:
                 self._all_steps[k].report_index = 0  # back to the original XML form
+                self._all_steps[k].report_single_form = False
         last = remaining[-1]
         self._rebuild(select_step=self._all_steps[last[0]])
 

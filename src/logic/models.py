@@ -50,6 +50,12 @@ class TestStep:
     report_index: int = 0       # Measurement <n>; 0 = singular <MeasuredOutput>
     report_time: str = ""       # TimePoint <value> <uom>
     report_time_uom: str = ""
+    # SingleForm: the test was written in the singular <MeasuredOutput> form
+    # before time points were added in the Limits screen. Kept in the .tst so
+    # removing the added points later (another session, after a save) returns
+    # it to that form instead of leaving <MeasuredOutputs><Measurement1>.
+    # Only meaningful together with `report_index`.
+    report_single_form: bool = False
 
     @property
     def has_limits(self) -> bool:

@@ -47,6 +47,7 @@ class ScriptManager:
         {
             "critical", "limits", "unit", "target", "retry", "hidden", "group",
             "always", "report", "quantity", "measurement", "timepoint",
+            "singleform",
         }
     )
     #: Quantities the CAMSTAR XML schema defines, mapped to their canonical
@@ -202,6 +203,7 @@ class ScriptManager:
                 "Quantity" if step.report_quantity
                 else "Measurement" if step.report_index
                 else "TimePoint" if step.report_time
+                else "SingleForm" if step.report_single_form
                 else ""
             )
             if orphan:
@@ -220,6 +222,13 @@ class ScriptManager:
             if not step.report_test:
                 continue
             indices.setdefault(step.report_test, set()).add(step.report_index)
+            if step.report_single_form and not step.report_index:
+                raise ScriptParseError(
+                    0,
+                    step.name,
+                    f"step '{step.name}' uses 'SingleForm' without 'Measurement <n>'; "
+                    "a measurement without an index is already in the singular form",
+                )
             if not step.report_quantity:
                 continue
             key = (step.report_test, step.report_index, step.report_quantity)
@@ -435,6 +444,12 @@ class ScriptManager:
             step.report_time_uom = tokens[2]
             return
 
+        if head == "singleform":
+            if len(tokens) != 1:
+                raise ScriptParseError(line_no, raw, "'SingleForm' takes no arguments")
+            step.report_single_form = True
+            return
+
     def serialize_ordered_steps(
         self, steps: list[TestStep], *, metadata: dict[str, str] | None = None
     ) -> str:
@@ -484,6 +499,8 @@ class ScriptManager:
                 lines.append(f"Quantity {step.report_quantity}")
             if step.report_index:
                 lines.append(f"Measurement {step.report_index}")
+                if step.report_single_form:
+                    lines.append("SingleForm")
             if step.report_time:
                 lines.append(f"TimePoint {step.report_time} {step.report_time_uom}")
             for cmd in step.commands:
