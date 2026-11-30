@@ -334,12 +334,15 @@ class MainWindow(QMainWindow):
         self.btn_clear_all_tests.setVisible(list_actions_visible)
 
         # A production run always stops a UUT at its first failure (per UUT;
-        # the other channels go on), whatever this box says - so it is shown
-        # as it really is: on, and not changeable.
+        # the other channels go on - spec §1.1.4.5), whatever this box says,
+        # and Run step never read it. A box nobody can change is not shown
+        # (decided 2026-11-30, EXEC-010); it stays ticked and locked so the
+        # value passed to the runner is the real one.
         panel = self.control_panel
         panel.chk_stop_on_fail.setChecked(True)
         panel.role_locked.add(panel.chk_stop_on_fail)
         panel.chk_stop_on_fail.setEnabled(False)
+        panel.chk_stop_on_fail.setVisible(False)
         # Customer GUI review, decision 7: in production every UUT needs its
         # PDF and its XML for MES - only an Admin may run without reports.
         if not self._can(Capability.SKIP_REPORTS):

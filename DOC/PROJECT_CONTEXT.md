@@ -1224,16 +1224,18 @@ section).
     5 changed to "screen only").
   - Total bar: rounded and at least 1 % once anything is done (it showed 0 %
     because the first steps are 0.4 % of a 32-minute run and `int()` truncated).
-  - During a run the test list, Select All / Clear All, "Save reports", "Repeat
-    test" and "Stop on fail" are locked (`ControlPanelWidget.set_running_state`
+  - During a run the test list, Select All / Clear All, "Save reports" and
+    "Repeat test" are locked (`ControlPanelWidget.set_running_state`
     -> `running_changed` -> `MainWindow._lock_test_selection`).
   - "Save as log" -> **"Save reports (PDF + XML to MES)"** (unticked = no PDF and
     no XML); only a role with `Capability.SKIP_REPORTS` (Admin) may untick it -
     for everyone else it is ticked and locked, also enforced where the reports
     are written (decision 7). "Loops" -> **"Repeat test" N "times"** with a tooltip (unticked = once;
-    input check and Polarity once). **Stop on fail** is shown ticked and locked
-    for everyone: a production run always stops a UUT at its first failure (per
-    UUT, other channels continue) - the box never had an effect there.
+    input check and Polarity once). **Stop on fail is hidden** (EXEC-010,
+    decided 2026-11-30): a production run always stops a UUT at its first
+    failure (per UUT, other channels continue; spec §1.1.4.5) and Run step never
+    read the box, so nobody could change anything with it. It stays in the
+    panel ticked and locked, so the value passed to the runner is the real one.
   - **Simulator:** a role without `Capability.RUN_ON_SIMULATOR` (Operator) cannot
     Start while the backend is simulated ("production testing is not allowed").
     The "Simulator" LED stays visible to everyone.
