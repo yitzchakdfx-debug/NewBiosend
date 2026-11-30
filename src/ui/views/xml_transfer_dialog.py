@@ -100,7 +100,11 @@ class XmlTransferDialog(QDialog):
     def refresh(self) -> None:
         status = xt.read_status()
         running = xt.service_running(status)
-        self.lbl_service.setText("Running" if running else "Stopped")
+        missing = not running and xt.service_missing()
+        if missing:
+            self.lbl_service.setText(f"Missing - {xt.SERVICE_EXE_NAME} not found, reinstall the software")
+        else:
+            self.lbl_service.setText("Running" if running else "Stopped")
         self.lbl_service.setStyleSheet(f"font-weight: bold; color: {'#16a34a' if running else '#dc2626'};")
         mes = str(status.get("mes", "")) if running else ""
         if mes:
@@ -109,7 +113,10 @@ class XmlTransferDialog(QDialog):
             self.lbl_mes.setText(f"{mes}  (checked {when})" + (f"\n{reason}" if reason else ""))
             colour = "#16a34a" if mes == "Available" else "#dc2626"
         else:
-            self.lbl_mes.setText("Unknown - the transfer service is not running")
+            self.lbl_mes.setText(
+                "Unknown - the transfer service is missing" if missing
+                else "Unknown - the transfer service is not running"
+            )
             colour = "#dc2626"
         self.lbl_mes.setStyleSheet(f"font-weight: bold; color: {colour};")
         folder = xt.mes_dir()

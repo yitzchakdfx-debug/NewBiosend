@@ -177,14 +177,15 @@ class MesAccessProbe(QObject):
 
     result = Signal(bool, str)
 
-    def start(self) -> None:
-        threading.Thread(target=self._run, daemon=True).start()
+    def start(self, folder=None) -> None:
+        """Check `folder` (a path), or the configured MES folder when None."""
+        threading.Thread(target=self._run, args=(folder,), daemon=True).start()
 
-    def _run(self) -> None:
+    def _run(self, folder) -> None:
         from logic import xml_transfer
 
         try:
-            ok, reason = xml_transfer.check_access(xml_transfer.mes_dir())
+            ok, reason = xml_transfer.check_access(xml_transfer.mes_dir() if folder is None else folder)
         except Exception as exc:
             ok, reason = False, str(exc)
         self.result.emit(ok, reason)

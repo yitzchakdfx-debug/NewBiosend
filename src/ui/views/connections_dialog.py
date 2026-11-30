@@ -4,14 +4,20 @@ Admin sees everything. Maintenance sees only the load module section and may
 only choose each channel's S/N from the Admin's approved list
 (`Capability.SELECT_LOAD_SERIALS`); adding or deleting list entries is
 `Capability.MANAGE_LOAD_SERIALS`.
+
+Customer GUI review (2026-11-30): "Check connection" (the load) and "Check
+folder" (the MES folder) show a visible result, run once when the dialog opens
+and on each click, and every result is written to the audit log as objective
+evidence. The load check is never made during a test run.
 """
 
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -30,7 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from config import HARDWARE_BACKEND, PRODIGIT_VISA_RESOURCE
+from config import HARDWARE_BACKEND, PRODIGIT_VISA_RESOURCE, SIMULATED_BACKENDS, XML_EXPORT_DIR
 from drivers.factory import (
     BACKEND_SETTING_KEY,
     LOAD_RESOURCE_KEY,
@@ -43,6 +49,15 @@ from logic import load_serials as load_serial_config
 from logic import report_paths
 from logic.database_manager import DatabaseManager
 from logic.roles import Capability, can
+from ui.views.mes_dialogs import MesAccessProbe
+from ui.widgets.link_led import PingProbe, host_from_visa, port_from_visa
+
+#: Colours of the check results (green / red / neutral grey).
+_STATUS_STYLE = {
+    "ok": "color: #16a34a; font-weight: bold;",
+    "bad": "color: #dc2626; font-weight: bold;",
+    "neutral": "color: gray;",
+}
 
 #: Label shown to the admin -> value stored. An empty stored value means "no
 #: override, follow `.env`" -- both resolvers in `drivers.factory` fall through on
@@ -64,11 +79,16 @@ def _hline() -> QFrame:
 
 
 class ConnectionsDialog(QDialog):
-    def __init__(self, username: str, employee_id: str, role: str, parent=None) -> None:
+    def __init__(
+        self, username: str, employee_id: str, role: str, parent=None, *, run_active: bool = False
+    ) -> None:
         super().__init__(parent)
         self._db = DatabaseManager()
         self._username = username
         self._employee_id = employee_id
+        #: A test run is using the load: its one TCP connection must not be
+        #: touched, so "Check connection" is disabled.
+        self._run_active = run_active
         #: Backend, load address and report folders (Admin).
         self._can_station = can(role, Capability.EDIT_CONNECTIONS)
         #: Adding / deleting entries of the S/N list (Admin).
@@ -98,8 +118,14 @@ class ConnectionsDialog(QDialog):
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
-        # Sized to the content: a fixed height squashed the rows.
-        self.resize(560, self.sizeHint().height())
+        # Sized to the content: a fixed height squashed the rows. Wider for the
+        # Admin, whose MES row also has a "Check folder" button.
+        self.resize(640 if self._can_station else 560, self.sizeHint().height())
+
+        if self._can_station:
+            # Once on opening, after the window is shown (both run off the GUI thread).
+            QTimer.singleShot(0, self._check_load)
+            QTimer.singleShot(0, self._check_xml)
 
     # --- Admin: hardware and report folders ------------------------------------
 
@@ -155,13 +181,33 @@ class ConnectionsDialog(QDialog):
         load_layout.setSpacing(2)
         load_layout.addWidget(self._edit_load)
         load_layout.addWidget(self._load_effective)
+        # Customer GUI review: a visible, objective connection result.
+        check_row = QHBoxLayout()
+        self._btn_check_load = QPushButton("Check connection")
+        self._btn_check_load.setObjectName("conn_load_check")
+        self._btn_check_load.setAutoDefault(False)
+        self._btn_check_load.clicked.connect(self._check_load)
+        check_row.addWidget(self._btn_check_load)
+        self._load_status = QLabel()
+        self._load_status.setObjectName("conn_load_status")
+        self._load_status.setWordWrap(True)
+        check_row.addWidget(self._load_status, 1)
+        load_layout.addLayout(check_row)
         backend_form.addRow("Electronic load address", load_box)
         root.addLayout(backend_form)
+        self._ping = PingProbe(self)
+        self._ping.result.connect(self._on_load_checked)
+        self._load_checking = False
+        self._load_checked = ""
+        if self._run_active:
+            self._btn_check_load.setEnabled(False)
+        # A result belongs to the address it was made for: an edit clears it.
+        self._edit_load.textChanged.connect(lambda _t: self._load_changed())
+        self._combo_backend.currentIndexChanged.connect(lambda _i: self._load_changed())
 
         note = QLabel(
-            "Changing the backend takes effect the next time the application "
-            "starts. Leave a field empty to fall back to the .env default shown "
-            "in grey - that is also how you undo a change made here."
+            "Backend changes take effect after the application restarts. "
+            "Leave a field empty to restore the default .env value shown in gray."
         )
         note.setWordWrap(True)
         root.addWidget(note)
@@ -189,15 +235,38 @@ class ConnectionsDialog(QDialog):
             "The XML transfer service sends every XML report here, checks the copy,\n"
             "then moves the local file from Pending to Transferred. Retried every 60 s."
         )
+        # What the old note said about this folder, kept where it belongs.
+        self._edit_results.setToolTip(
+            "Takes effect on the next report.\n"
+            "For a shared network folder prefer a path like \\\\server\\share\\reports.\n"
+            "If it is unreachable when a report is written, the report is saved\n"
+            "locally and you are told."
+        )
+        self._btn_check_xml = QPushButton("Check folder")
+        self._btn_check_xml.setObjectName("conn_xml_check")
+        self._btn_check_xml.setAutoDefault(False)
+        self._btn_check_xml.clicked.connect(self._check_xml)
+        self._xml_status = QLabel()
+        self._xml_status.setObjectName("conn_xml_status")
+        self._xml_status.setWordWrap(True)
         reports_form.addRow("Reports folder", self._folder_row(self._edit_results))
-        reports_form.addRow("MES folder (XML transfer)", self._folder_row(self._edit_xml))
+        xml_box = QWidget()
+        xml_layout = QVBoxLayout(xml_box)
+        xml_layout.setContentsMargins(0, 0, 0, 0)
+        xml_layout.setSpacing(2)
+        xml_layout.addWidget(self._folder_row(self._edit_xml, self._btn_check_xml))
+        xml_layout.addWidget(self._xml_status)
+        reports_form.addRow("MES folder (XML transfer)", xml_box)
         root.addLayout(reports_form)
+        self._mes_probe = MesAccessProbe(self)
+        self._mes_probe.result.connect(self._on_xml_checked)
+        self._xml_checking = False
+        self._xml_checked = ""
+        self._edit_xml.textChanged.connect(lambda _t: self._xml_changed())
         reports_note = QLabel(
-            "Takes effect on the next report. For a shared network folder prefer a "
-            "path like \\\\server\\share\\reports. If it is unreachable when a "
-            "report is written, the report is saved locally and you are told. "
-            "XML reports wait in the local Pending folder until the MES folder "
-            "accepts them."
+            "Reports are saved locally in the Reports folder. XML reports are then "
+            "transferred to the MES folder. If the MES folder is unavailable, XML "
+            "reports remain in the local Pending folder until transfer succeeds."
         )
         reports_note.setWordWrap(True)
         root.addWidget(reports_note)
@@ -261,15 +330,17 @@ class ConnectionsDialog(QDialog):
             row.addWidget(btn_delete)
             root.addLayout(row)
             note_text = (
-                "Choose the serial number from each module's label. Add new modules "
-                "to the list first; Admin and Maintenance users choose from it. "
-                "Takes effect on the next run."
+                "Choose each 3316G module's serial number as shown on its label. It "
+                "will appear in the report for the UUT tested on the corresponding "
+                "channel. Add a new module to the list first. Changes take effect "
+                "on the next test run."
             )
         else:
             note_text = (
-                "Choose the serial number from each module's label. A module that "
-                "is not in the list must be added by an Admin. Takes effect on the "
-                "next run."
+                "Choose each 3316G module's serial number as shown on its label. It "
+                "will appear in the report for the UUT tested on the corresponding "
+                "channel. A module not in the list must be added by an Admin. "
+                "Changes take effect on the next test run."
             )
         serials_note = QLabel(note_text)
         serials_note.setWordWrap(True)
@@ -348,16 +419,147 @@ class ConnectionsDialog(QDialog):
         value = normalize_resource(text.strip() or PRODIGIT_VISA_RESOURCE.strip())
         self._load_effective.setText(f"→ {value}" if value else "→ auto-discover (USB)")
 
-    def _folder_row(self, edit: QLineEdit) -> QWidget:
-        """A path field with a Browse... button."""
+    def _folder_row(self, edit: QLineEdit, extra: QPushButton | None = None) -> QWidget:
+        """A path field with a Browse... button (and `extra`, e.g. Check folder)."""
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(edit, 1)
         browse = QPushButton("Browse...")
+        browse.setAutoDefault(False)
         browse.clicked.connect(lambda: self._browse(edit))
         layout.addWidget(browse)
+        if extra is not None:
+            layout.addWidget(extra)
         return row
+
+    # --- Check connection / Check folder (customer GUI review) ----------------
+
+    @staticmethod
+    def _set_status(label: QLabel, kind: str, text: str) -> None:
+        label.setText(text)
+        label.setStyleSheet(_STATUS_STYLE[kind])
+
+    def _audit_check(self, action: str, details: str) -> None:
+        """Every check result is evidence: who, when, which address, what result."""
+        try:
+            self._db.log_audit_action(
+                action, username=self._username, employee_id=self._employee_id, details=details
+            )
+        except Exception:
+            pass
+
+    def _load_resource(self) -> str:
+        """The address being configured: the field, else `.env` (full VISA form)."""
+        from drivers.visa_address import normalize_resource
+
+        return normalize_resource(self._edit_load.text().strip() or PRODIGIT_VISA_RESOURCE.strip())
+
+    def _load_changed(self) -> None:
+        if self._run_active:
+            return
+        if not self._load_checking and self._load_status.text():
+            self._set_status(self._load_status, "neutral", "Connection status: not checked - press Check connection.")
+
+    def _check_load(self) -> None:
+        if self._load_checking:
+            return
+        if self._run_active:
+            self._set_status(
+                self._load_status, "neutral",
+                "Connection status: not available during a test run.",
+            )
+            return
+        backend = (str(self._combo_backend.currentData() or "") or HARDWARE_BACKEND).strip().lower()
+        if backend in SIMULATED_BACKENDS:
+            self._set_status(self._load_status, "neutral", "Simulator - no hardware to check.")
+            return
+        resource = self._load_resource()
+        if not resource:
+            self._set_status(
+                self._load_status, "neutral",
+                "No address set - the load is auto-discovered on USB.",
+            )
+            return
+        self._load_checking = True
+        self._load_checked = resource
+        self._btn_check_load.setEnabled(False)
+        self._set_status(self._load_status, "neutral", "Checking...")
+        host = host_from_visa(resource)
+        if host:
+            self._ping.probe(host, port_from_visa(resource))
+        else:
+            self._ping.probe_resource(resource)  # USB / COM: present? (never opened)
+
+    def _on_load_checked(self, state: str) -> None:
+        self._load_checking = False
+        self._btn_check_load.setEnabled(not self._run_active)
+        resource = self._load_checked
+        host, port = host_from_visa(resource), port_from_visa(resource)
+        where = f"{host}:{port}" if host and port else (host or resource)
+        now = f"{datetime.now():%H:%M:%S}"
+        if state == "ok":
+            kind = "ok"
+            result = "Connected" if host else "Detected"
+            text = f"Connection status: {result} ({where}, {now})"
+        elif state == "port":
+            kind = "bad"
+            result = f"Not answering on port {port}"
+            text = (
+                f"Connection status: {result} - switch the 3300G off and on "
+                f"({host}, {now})"
+            )
+        else:
+            kind = "bad"
+            result = "Not detected"
+            why = f"no reply from {host}" if host else f"{resource} is not connected"
+            text = f"Connection status: {result} - {why} ({now})"
+        self._set_status(self._load_status, kind, text)
+        self._audit_check("Connections check - electronic load", f"{result}; {resource}")
+
+    def _xml_changed(self) -> None:
+        if not self._xml_checking and self._xml_status.text():
+            self._set_status(self._xml_status, "neutral", "Not checked - press Check folder.")
+
+    def _xml_folder(self) -> Path | None:
+        """The MES folder being configured: the field, else `XML_EXPORT_DIR`, else None."""
+        text = self._edit_xml.text().strip() or XML_EXPORT_DIR.strip()
+        return Path(text) if text else None
+
+    def _check_xml(self) -> None:
+        if self._xml_checking:
+            return
+        folder = self._xml_folder()
+        if folder is None:
+            self._set_status(
+                self._xml_status, "bad",
+                "Not set - XML reports will remain in the local Pending folder.",
+            )
+            self._audit_check("Connections check - MES folder", "Not set")
+            return
+        self._xml_checking = True
+        self._xml_checked = str(folder)
+        self._btn_check_xml.setEnabled(False)
+        self._set_status(self._xml_status, "neutral", f"Checking {folder} ...")
+        self._mes_probe.start(folder)  # write, read back, delete a test file
+
+    def _on_xml_checked(self, ok: bool, reason: str) -> None:
+        self._xml_checking = False
+        self._btn_check_xml.setEnabled(True)
+        now = f"{datetime.now():%H:%M:%S}"
+        if ok:
+            self._set_status(
+                self._xml_status, "ok",
+                f"Available - folder exists and is writable (checked {now}).",
+            )
+            self._audit_check("Connections check - MES folder", f"Available; {self._xml_checked}")
+            return
+        self._set_status(
+            self._xml_status, "bad",
+            f"Not available: {reason.rstrip('.')}. XML reports will remain in the local "
+            f"Pending folder until the MES folder is reachable. (checked {now})",
+        )
+        self._audit_check("Connections check - MES folder", f"Not available; {reason}")
 
     def _browse(self, edit: QLineEdit) -> None:
         start = edit.text().strip() or str(report_paths.local_results_dir())
@@ -415,13 +617,19 @@ class ConnectionsDialog(QDialog):
         if self._can_station:
             results_value = self._edit_results.text().strip()
             xml_value = self._edit_xml.text().strip()
-            problems = [p for p in (self._folder_problem(results_value), self._folder_problem(xml_value)) if p]
+            xml_problem = self._folder_problem(xml_value)
+            problems = [p for p in (self._folder_problem(results_value), xml_problem) if p]
             if problems:
+                pending = (
+                    "\n\nUntil a usable MES folder is set, XML reports remain in the "
+                    "local Pending folder." if xml_problem else ""
+                )
                 QMessageBox.warning(
                     self,
                     "Folder not usable",
                     "This station cannot write to:\n\n" + "\n".join(problems)
-                    + "\n\nCheck the path and the access rights, or leave it blank.",
+                    + "\n\nCheck the path and the access rights, or leave it blank."
+                    + pending,
                 )
                 return  # keep the dialog open
 

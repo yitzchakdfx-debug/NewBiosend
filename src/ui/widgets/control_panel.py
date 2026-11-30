@@ -231,6 +231,8 @@ class UnitProgressRow(QWidget):
 class ControlPanelWidget(QWidget):
     start_requested = Signal()
     stop_requested = Signal()
+    #: True when a run starts, False when it ends (the test list locks too).
+    running_changed = Signal(bool)
 
     def __init__(self, user_info: dict, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -251,11 +253,13 @@ class ControlPanelWidget(QWidget):
         self.btn_stop.clicked.connect(self.stop_requested)
         root.addWidget(self.btn_stop)
 
-        self.chk_save_log = QCheckBox("Save as log")
+        # Customer GUI review: say what is saved ("Save as log" did not).
+        self.chk_save_log = QCheckBox("Save reports (PDF + XML to MES)")
         self.chk_save_log.setObjectName("chk_save_log")
         self.chk_save_log.setChecked(True)
         self.chk_save_log.setToolTip(
-            "When checked, the sequence PDF report is archived at end-of-run."
+            "Checked: each UUT's PDF report is saved and its XML report is sent to MES.\n"
+            "Unchecked: no PDF or XML report is created for this run."
         )
         root.addWidget(self.chk_save_log)
 
@@ -346,8 +350,17 @@ class ControlPanelWidget(QWidget):
         loops_row = QHBoxLayout()
         loops_row.setSpacing(4)
         loops_row.setAlignment(Qt.AlignmentFlag.AlignVCenter)
-        self.chk_loops = QCheckBox("Loops")
+        self.chk_loops = QCheckBox("Repeat test")
+        self.chk_loops.setObjectName("chk_loops")
+        loops_tip = (
+            "Runs the selected tests this many times on each UUT.\n"
+            "Unchecked: the tests run once. The input check and the Polarity "
+            "Check always run once."
+        )
+        self.chk_loops.setToolTip(loops_tip)
         self.spin_loops = QSpinBox()
+        self.spin_loops.setSuffix(" times")
+        self.spin_loops.setToolTip(loops_tip)
         self.spin_loops.setMinimum(1)
         self.spin_loops.setMaximum(999)
         self.spin_loops.setValue(1)
@@ -359,17 +372,36 @@ class ControlPanelWidget(QWidget):
         status_layout.addLayout(loops_row)
 
         self.chk_stop_on_fail = QCheckBox("Stop on fail")
+        self.chk_stop_on_fail.setObjectName("chk_stop_on_fail")
+        self.chk_stop_on_fail.setToolTip(
+            "Per UUT: a failed test stops that UUT's test and switches off its load\n"
+            "channel; the other channels keep running. Always on in production."
+        )
         status_layout.addWidget(self.chk_stop_on_fail)
+        #: Options a role may not change (set by the main window); they stay
+        #: disabled after a run too.
+        self.role_locked: set[QWidget] = set()
 
         root.addWidget(status_box)
         root.addStretch()
 
     def set_running_state(self, running: bool) -> None:
-        """Toggle button states and labels to reflect whether a run is active."""
+        """Toggle button states and labels to reflect whether a run is active.
+
+        The run options are locked while a run is active (customer GUI review):
+        the run uses what was set at Start, and a change mid-run could make the
+        evidence differ from what was executed.
+        """
         self.btn_stop.setEnabled(running)
         self.btn_start.setEnabled(not running)
         if not running:
             self.btn_start.setText("Start")
+        for widget in (self.chk_save_log, self.chk_loops, self.chk_stop_on_fail):
+            widget.setEnabled(not running and widget not in self.role_locked)
+        self.spin_loops.setEnabled(
+            not running and self.chk_loops.isEnabled() and self.chk_loops.isChecked()
+        )
+        self.running_changed.emit(running)
 
     def show_unit_progress(
         self,

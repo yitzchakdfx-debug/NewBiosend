@@ -324,12 +324,48 @@ def is_yes_no(row: dict[str, Any]) -> bool:
     return str(row.get("unit", "") or "").strip().lower() == YES_NO_UNIT
 
 
-def yes_no_text(value: Any) -> str:
-    """The answer of a Yes/No result: "Yes" (1) or "No"."""
+def _row_names(row: dict[str, Any], test_name: str = "") -> list[str]:
+    return [str(row.get("report_test", "")), str(row.get("test_name", "")), str(test_name)]
+
+
+def is_led_row(row: dict[str, Any], test_name: str = "") -> bool:
+    """The green-LED check (its answer is shown as ON / OFF)."""
+    return any(re.search(r"\bLED\b", n, re.IGNORECASE) for n in _row_names(row, test_name))
+
+
+def yes_no_text(value: Any, row: dict[str, Any] | None = None) -> str:
+    """The answer of a Yes/No result: "Yes" (1) or "No".
+
+    For the LED check it is the observed state, "ON" or "OFF" (customer GUI
+    review 2026-11-30: PASS when the LED is ON, FAIL when it is OFF).
+    """
     try:
-        return "Yes" if float(value) >= 1 else "No"
+        yes = float(value) >= 1
     except (TypeError, ValueError):
-        return "No"
+        yes = False
+    if row is not None and is_led_row(row):
+        return "ON" if yes else "OFF"
+    return "Yes" if yes else "No"
+
+
+def is_polarity_row(row: dict[str, Any], test_name: str = "") -> bool:
+    return bool(set(_row_names(row, test_name)) & HIDDEN_LIMIT_TESTS)
+
+
+def polarity_text(row: dict[str, Any]) -> str:
+    """The detected polarity: "Positive" or "Negative / no voltage".
+
+    The Polarity Check passes only on a positive output voltage above its
+    floor (customer GUI review 2026-11-30). A reversed UUT reads about 0 V on
+    the 3316G, not a negative voltage, so it cannot be told from a dead one.
+    The voltage itself stays in the XML report (Appendix B).
+    """
+    value, floor = row.get("value"), row.get("min")
+    if _is_finite_number(value) and _is_finite_number(floor):
+        positive = value >= floor
+    else:
+        positive = bool(row.get("passed"))
+    return "Positive" if positive else "Negative / no voltage"
 
 
 def limits_hidden(row: dict[str, Any], test_name: str = "") -> bool:
@@ -351,13 +387,16 @@ def _row_cells(
     # Without a Unit column the unit rides with the value: "24 V".
     unit_in_value = all(field != "unit" for _, field in columns)
     yes_no = is_yes_no(row)
+    polarity = is_polarity_row(row)
     cells: list[Any] = []
     for _, field in columns:
         if field == "test_name":
             cells.append(Paragraph(escape(str(row.get("test_name", ""))), styles["Normal"]))
         elif field == "value" and yes_no:
-            cells.append("" if skipped else yes_no_text(row.get("value")))
-        elif field == "unit" and yes_no:
+            cells.append("" if skipped else yes_no_text(row.get("value"), row))
+        elif field == "value" and polarity:
+            cells.append("" if skipped else polarity_text(row))
+        elif field == "unit" and (yes_no or polarity):
             cells.append("" if skipped else HIDDEN_LIMIT_TEXT)
         elif field == "value" and unit_in_value and "value_text" not in row:
             unit = str(row.get("unit", "")).strip()
@@ -645,9 +684,12 @@ def _write_csv(
                 elif field == "result":
                     cells.append(status)
                 elif field == "value" and is_yes_no(row):
-                    cells.append("" if skipped else yes_no_text(row.get("value")))
+                    cells.append("" if skipped else yes_no_text(row.get("value"), row))
+                elif field == "value" and is_polarity_row(row):
+                    cells.append("" if skipped else polarity_text(row))
                 elif field == "unit":
-                    unit = HIDDEN_LIMIT_TEXT if is_yes_no(row) else str(row.get("unit", ""))
+                    no_unit = is_yes_no(row) or is_polarity_row(row)
+                    unit = HIDDEN_LIMIT_TEXT if no_unit else str(row.get("unit", ""))
                     cells.append("" if skipped else unit)
                 elif field in ("min", "max") and limits_hidden(row):
                     cells.append(HIDDEN_LIMIT_TEXT)
@@ -897,9 +939,8 @@ def write_xml_report(path: Path, run_meta: dict[str, Any], results: list[dict[st
                 "test was performed, so there are no results to report. This is "
                 "usually a station fault rather than a script problem - check "
                 "that the electronic load is powered and reachable at the "
-                "configured address (Admin > Connections), or switch to the "
-                "Simulator backend to test without hardware. The script itself "
-                "was not the cause. The PDF report is unaffected."
+                "configured address (Admin > Connections > Check connection). "
+                "The script itself was not the cause. The PDF report is unaffected."
             )
         raise XmlMappingMissingError(
             f"Cannot write the CAMSTAR XML report: {script} declares no "

@@ -144,6 +144,8 @@ class TestRunRecord:
     start_time: datetime = field(default_factory=datetime.now)
     end_time: datetime | None = None
     results: list[dict[str, Any]] = field(default_factory=list)
+    #: The catalog version (`test_versions.id`) the run used; None if unknown.
+    test_version_id: int | None = None
 
 
 @dataclass

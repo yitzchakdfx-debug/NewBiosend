@@ -10,6 +10,7 @@ the next run without a restart: Admin setting (database), then `.env`
 from __future__ import annotations
 
 import json
+import re
 
 from config import LOAD_SERIALS
 from drivers.factory import LOAD_SERIAL_LIST_KEY, load_serial_key
@@ -33,6 +34,17 @@ def env_serial(slot: int) -> str:
     if 1 <= slot <= len(LOAD_SERIALS) and LOAD_SERIALS[slot - 1].strip():
         return LOAD_SERIALS[slot - 1].strip()
     return f"LOAD-CH{slot}"
+
+
+#: The shipped placeholders (`.env.example` / config default, and the code
+#: fallback): not a real module S/N, so they must not pass for one.
+_DEFAULT_SERIAL = re.compile(r"^(PRODIGIT|LOAD)-CH\d+$", re.IGNORECASE)
+
+
+def is_default_serial(serial: str) -> bool:
+    """True while a channel still has a placeholder (or no) S/N, e.g. PRODIGIT-CH1."""
+    text = str(serial or "").strip()
+    return not text or bool(_DEFAULT_SERIAL.match(text))
 
 
 def channel_count() -> int:

@@ -30,6 +30,13 @@ from config import UUT_TYPES
 from logic.database_manager import DatabaseManager
 from logic.script_manager import ScriptManager
 from ui.views.script_editor import ScriptEditorDialog, confirm_script
+from ui.views.select_test_dialog import (
+    STATUS_COL,
+    VERSION_COLUMNS,
+    size_version_columns,
+    status_item,
+    version_row_values,
+)
 
 
 def _next_import_version_name(db: DatabaseManager, test_name: str) -> str:
@@ -77,10 +84,13 @@ class VersionManagerDialog(QDialog):
         script_manager: ScriptManager,
         *,
         employee_id: str = "",
+        active_version_id: int | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._db = DatabaseManager()
+        #: The version loaded on the main screen: shown as Active, never deleted.
+        self._active_id = active_version_id
         self._script_manager = script_manager
         self._user = current_username.strip()
         self._employee_id = employee_id.strip()
@@ -96,25 +106,17 @@ class VersionManagerDialog(QDialog):
         self.resize(920, 480)
 
         root = QVBoxLayout(self)
-        root.addWidget(QLabel("Imported and saved sequences (Admin only)."))
+        root.addWidget(QLabel("Imported Test Sequences (Admin only)."))
 
-        self._table = QTableWidget(0, 4)
-        self._table.setHorizontalHeaderLabels(
-            ["Test Name", "UUT Type", "Version", "Date"]
-        )
+        self._table = QTableWidget(0, len(VERSION_COLUMNS))
+        self._table.setObjectName("version_table")
+        self._table.setHorizontalHeaderLabels(VERSION_COLUMNS)
         self._table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
         )
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        header = self._table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-        self._table.setColumnWidth(1, 130)
-        self._table.setColumnWidth(2, 100)
-        self._table.setColumnWidth(3, 150)
+        size_version_columns(self._table)
         root.addWidget(self._table)
 
         row = QHBoxLayout()
@@ -127,7 +129,8 @@ class VersionManagerDialog(QDialog):
         self._btn_view = QPushButton("View")
         self._btn_view.clicked.connect(self._view)
         row.addWidget(self._btn_view)
-        self._btn_edit = QPushButton("Edit")
+        # Editing never overwrites a version: it is saved as a new one.
+        self._btn_edit = QPushButton("Edit && Save as New Version...")
         self._btn_edit.clicked.connect(self._edit)
         row.addWidget(self._btn_edit)
         self._btn_delete = QPushButton("Delete")
@@ -142,9 +145,12 @@ class VersionManagerDialog(QDialog):
         row.addStretch()
         root.addLayout(row)
 
+        close_row = QHBoxLayout()
+        close_row.addStretch()
         close_btn = QPushButton("Close")
         close_btn.clicked.connect(self.accept)
-        root.addWidget(close_btn)
+        close_row.addWidget(close_btn)
+        root.addLayout(close_row)
 
         self._populate()
 
@@ -201,12 +207,11 @@ class VersionManagerDialog(QDialog):
         for r in rows:
             i = self._table.rowCount()
             self._table.insertRow(i)
-            c0 = QTableWidgetItem(str(r["test_name"]))
-            c0.setData(Qt.ItemDataRole.UserRole, int(r["id"]))
-            self._table.setItem(i, 0, c0)
-            self._table.setItem(i, 1, QTableWidgetItem(str(r["uut_type"])))
-            self._table.setItem(i, 2, QTableWidgetItem(str(r["version_name"])))
-            self._table.setItem(i, 3, QTableWidgetItem(str(r["created_at"])))
+            active = self._active_id is not None and int(r["id"]) == int(self._active_id)
+            for c, text in enumerate(version_row_values(r)):
+                item = status_item(active) if c == STATUS_COL else QTableWidgetItem(text)
+                item.setData(Qt.ItemDataRole.UserRole, int(r["id"]))
+                self._table.setItem(i, c, item)
 
     def _import_tst(self) -> None:
         path_str, _ = QFileDialog.getOpenFileName(
@@ -349,9 +354,12 @@ class VersionManagerDialog(QDialog):
 
         layout.addWidget(editor)
 
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
         btn = QPushButton("Close")
         btn.clicked.connect(dlg.accept)
-        layout.addWidget(btn)
+        btn_row.addWidget(btn)
+        layout.addLayout(btn_row)
 
         dlg.exec()
 
@@ -412,18 +420,48 @@ class VersionManagerDialog(QDialog):
         if vid is None:
             QMessageBox.information(self, "Delete", "Select a version first.")
             return
+        rec = self._db.get_test_version(vid)
+        if rec is None:
+            self._populate()
+            return
+        if self._active_id is not None and vid == int(self._active_id):
+            QMessageBox.warning(
+                self,
+                "Delete",
+                f"{rec['test_name']} {rec['version_name']} is the active test and cannot "
+                "be deleted.\n\nLoad another version first (Select Test).",
+            )
+            return
+        # Customer GUI review: a version that test runs used is kept, so every
+        # report can be traced to the sequence it ran. Fails closed: if the
+        # check cannot be made, nothing is deleted.
+        try:
+            used = self._db.version_has_runs(vid)
+        except Exception as exc:
+            QMessageBox.warning(
+                self, "Delete", f"Could not check whether this version was used:\n{exc}"
+            )
+            return
+        if used:
+            QMessageBox.warning(
+                self,
+                "Delete",
+                f"{rec['test_name']} {rec['version_name']} was used by test runs and "
+                "cannot be deleted - it is kept for traceability.",
+            )
+            return
         if (
             QMessageBox.question(
                 self,
                 "Delete",
-                "Delete this version permanently?",
+                f"Delete {rec['test_name']} {rec['version_name']} ({rec['uut_type']}) "
+                "permanently?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
             != QMessageBox.StandardButton.Yes
         ):
             return
-        rec = self._db.get_test_version(vid)
         self._db.delete_test_version(vid)
         self.deleted_ids.add(vid)
         if vid in self._created_ids:

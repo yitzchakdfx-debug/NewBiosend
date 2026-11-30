@@ -1,9 +1,15 @@
-"""Admin: database audit entries and decrypted daily hardware/security logs."""
+"""Admin: database audit entries and decrypted daily hardware/security logs.
+
+Customer GUI review (2026-11-30): full timestamps with seconds and the UTC
+offset, "Record ID", a search hint naming the columns, "View Selected Details"
+in its own window, "Decrypt & View", and only verified daily log files
+(`sys_YYYYMMDD.dat`, size, per-line integrity, dates) are shown.
+"""
 
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from PySide6.QtCore import QDate, Qt, QTimer
@@ -29,8 +35,47 @@ from PySide6.QtWidgets import (
 
 from config import LOG_ENCRYPTION_PASSWORD
 from logic.database_manager import DatabaseManager
-from logic.secure_logger import get_secure_logger
+from logic.secure_logger import LogFileCheck, get_secure_logger
 from ui.ui_helpers import attach_password_visibility_toggle
+
+
+def display_timestamp(text: str) -> str:
+    """`2026-11-04T13:07:04.123456` -> `2026-11-04 13:07:04 +02:00`.
+
+    Stored times are the station's local time without a zone; the offset is
+    the one Windows applied on that date (so +03:00 in summer). Text that is
+    not a timestamp is returned unchanged.
+    """
+    try:
+        moment = datetime.fromisoformat(str(text).strip())
+    except (TypeError, ValueError):
+        return str(text)
+    if moment.tzinfo is None:
+        moment = moment.astimezone()
+    offset = moment.strftime("%z")
+    offset = f"{offset[:3]}:{offset[3:]}" if len(offset) == 5 else offset
+    return f"{moment:%Y-%m-%d %H:%M:%S} {offset}".rstrip()
+
+
+class _DetailsDialog(QDialog):
+    """Read-only window with the selected audit rows (does not touch the trace)."""
+
+    def __init__(self, text: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Selected Details")
+        self.resize(720, 480)
+        layout = QVBoxLayout(self)
+        view = QTextEdit()
+        view.setObjectName("audit_details_text")
+        view.setReadOnly(True)
+        view.setPlainText(text)
+        layout.addWidget(view)
+        row = QHBoxLayout()
+        row.addStretch()
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.accept)
+        row.addWidget(close_btn)
+        layout.addLayout(row)
 
 
 class _NumericTableItem(QTableWidgetItem):
@@ -67,9 +112,12 @@ class _ExportPasswordDialog(QDialog):
 
 
 class AuditViewerDialog(QDialog):
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, *, username: str = "", employee_id: str = "") -> None:
         super().__init__(parent)
         self._db = DatabaseManager()
+        #: Who opened the window - written with every "Hardware log opened" row.
+        self._username = username
+        self._employee_id = employee_id
         self.setWindowTitle("Logs")
         self.resize(980, 560)
 
@@ -81,22 +129,29 @@ class AuditViewerDialog(QDialog):
         filter_row = QHBoxLayout()
         filter_row.addWidget(QLabel("Search / Filter:"))
         self._edit_filter = QLineEdit()
-        self._edit_filter.setPlaceholderText("Type to filter rows...")
+        self._edit_filter.setPlaceholderText(
+            "Search in all columns: record ID, time, user, employee ID, action, details"
+        )
         self._edit_filter.textChanged.connect(self._apply_filter)
         filter_row.addWidget(self._edit_filter, stretch=1)
         self._btn_export_txt = QPushButton("Export Selected to TXT")
         self._btn_export_txt.clicked.connect(self._export_selected_to_txt)
         filter_row.addWidget(self._btn_export_txt)
-        self._btn_view_details = QPushButton("View Selected Details Below")
+        self._btn_view_details = QPushButton("View Selected Details")
         self._btn_view_details.clicked.connect(self._view_selected_db_rows)
         filter_row.addWidget(self._btn_view_details)
         root.addLayout(filter_row)
 
         self._audit_table = QTableWidget(0, 6)
         self._audit_table.setHorizontalHeaderLabels(
-            ["ID", "Timestamp", "Username", "Employee ID", "Action", "Details"]
+            ["Record ID", "Timestamp", "Username", "Employee ID", "Action", "Details"]
         )
         self._audit_table.horizontalHeader().setStretchLastSection(True)
+        # The full "2026-11-04 13:07:04 +02:00" must be readable in the table.
+        metrics = self._audit_table.fontMetrics()
+        self._audit_table.setColumnWidth(
+            1, metrics.horizontalAdvance("2026-11-04 13:07:04 +02:00") + 24
+        )
         self._audit_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._audit_table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
@@ -121,7 +176,8 @@ class AuditViewerDialog(QDialog):
         self._btn_today = QPushButton("Today")
         self._btn_today.clicked.connect(lambda: self._hw_date.setDate(QDate.currentDate()))
         ctrl.addWidget(self._btn_today)
-        btn_decrypt = QPushButton("Decrypt & View")
+        # "&&" shows one "&"; a single "&" is a Qt shortcut marker and vanishes.
+        btn_decrypt = QPushButton("Decrypt && View")
         btn_decrypt.clicked.connect(self._decrypt_hardware_day)
         ctrl.addWidget(btn_decrypt)
         btn_load_file = QPushButton("Load File...")
@@ -239,11 +295,11 @@ class AuditViewerDialog(QDialog):
         self._audit_table.setSortingEnabled(False)
         rows = self._db.get_audit_logs()
         self._audit_table.setRowCount(len(rows))
-        numeric_columns = {0, 3}  # ID, Employee ID
+        numeric_columns = {0, 3}  # Record ID, Employee ID
         for r, row in enumerate(rows):
             values = (
                 row["id"],
-                row["timestamp"],
+                display_timestamp(row["timestamp"]),
                 row["username"],
                 row["employee_id"],
                 row["action"],
@@ -318,32 +374,71 @@ class AuditViewerDialog(QDialog):
             return
         qd = self._hw_date.date()
         day = date(qd.year(), qd.month(), qd.day())
-        try:
-            logger = get_secure_logger()
-            path = logger.day_file_path(day)
-            records = logger.read_day(day, pwd)
-        except Exception as exc:
-            QMessageBox.critical(self, "Hardware log", str(exc))
-            return
-
-        if not records and not path.is_file():
+        path = get_secure_logger().day_file_path(day)
+        if not path.is_file():
             self._hw_text.clear()
-            QMessageBox.information(
-                self,
-                "Audit Log",
-                "No log file for selected date.",
-            )
+            QMessageBox.information(self, "Hardware log", "No log file for selected date.")
             return
-        elif not records:
+        self._show_verified_file(path, pwd)
+
+    def _show_verified_file(self, path: Path, pwd: str) -> None:
+        """Check the file (name, size, every line's integrity, dates), then show it."""
+        try:
+            check = get_secure_logger().verify_file(path, pwd)
+        except ValueError as exc:
+            self._hw_text.clear()
+            QMessageBox.warning(self, "Hardware log", str(exc))
+            return
+        except OSError as exc:
+            self._hw_text.clear()
+            QMessageBox.critical(self, "Hardware log", f"{path}: {exc}")
+            return
+        self._audit_log_view(check)
+        if not check.records:
             self._hw_text.clear()
             QMessageBox.critical(
                 self,
                 "Decryption Error",
-                "Incorrect password or corrupted log file.",
+                "Incorrect password or corrupted log file - no line passed the "
+                f"integrity check ({check.lines} line(s) in {path.name}).",
             )
             return
+        self._hw_text.setPlainText(self._file_header(check) + self._format_records(check.records))
+        if check.problems:
+            QMessageBox.warning(
+                self,
+                "Hardware log",
+                f"{path.name} was opened, but:\n\n- " + "\n- ".join(check.problems),
+            )
 
-        self._hw_text.setPlainText(self._format_records(records))
+    @staticmethod
+    def _file_header(check: LogFileCheck) -> str:
+        """Where the shown records come from, and what the checks found."""
+        lines = [
+            f"File: {check.path}",
+            f"Size: {check.size:,} bytes    SHA-256: {check.sha256}",
+            f"Records: {len(check.records)} of {check.lines} verified and shown"
+            + ("" if not check.problems else "  -  " + "; ".join(check.problems)),
+            "-" * 80,
+            "",
+        ]
+        return "\n".join(lines)
+
+    def _audit_log_view(self, check: LogFileCheck) -> None:
+        """Every opened log is evidence: which file (hash) and what was verified."""
+        try:
+            self._db.log_audit_action(
+                "Hardware log opened",
+                username=self._username,
+                employee_id=self._employee_id,
+                details=(
+                    f"{check.path.name}; sha256={check.sha256[:16]}; "
+                    f"{len(check.records)}/{check.lines} records verified"
+                    + ("" if not check.problems else "; " + "; ".join(check.problems))
+                ),
+            )
+        except Exception:
+            pass
 
     def _format_records(self, records: list[dict]) -> str:
         """Render decrypted log records into human-readable lines."""
@@ -361,37 +456,28 @@ class AuditViewerDialog(QDialog):
                     payload_s = repr(payload)
             else:
                 payload_s = ""
-            lines.append(f"[{ts_s}] {cat_s} {payload_s}")
+            lines.append(f"[{display_timestamp(ts_s)}] {cat_s} {payload_s}")
         return "\n".join(lines)
 
     def _load_manual_file(self) -> None:
-        """Load and decrypt an arbitrary .dat log file from disk."""
+        """Open a daily hardware log (sys_YYYYMMDD.dat) from disk, e.g. a copy
+        from another station; it is verified before anything is shown."""
         pwd = self._hw_password.text()
         if not pwd:
             QMessageBox.warning(self, "Hardware log", "Enter the log password.")
             return
         file_path, _ = QFileDialog.getOpenFileName(
-            self, "Open Log File", "", "Encrypted Logs (*.dat)"
+            self,
+            "Open Hardware Log",
+            str(get_secure_logger()._dir),
+            "Hardware logs (sys_*.dat)",
         )
         if not file_path:
             return
-        try:
-            records = get_secure_logger().read_file(Path(file_path), pwd)
-        except Exception as exc:
-            QMessageBox.critical(self, "Load File", str(exc))
-            return
-        if not records:
-            self._hw_text.clear()
-            QMessageBox.critical(
-                self,
-                "Decryption Error",
-                "Incorrect password or corrupted log file.",
-            )
-            return
-        self._hw_text.setPlainText(self._format_records(records))
+        self._show_verified_file(Path(file_path), pwd)
 
     def _view_selected_db_rows(self) -> None:
-        """Dump selected audit-table rows into the bottom text area for easy reading."""
+        """Show the selected audit rows in a separate read-only window."""
         selected_rows = sorted(
             set(item.row() for item in self._audit_table.selectedItems())
         )
@@ -404,7 +490,7 @@ class AuditViewerDialog(QDialog):
             self._audit_table.horizontalHeaderItem(c).text()
             for c in range(self._audit_table.columnCount())
         ]
-        blocks: list[str] = ["--- Selected DB Audit Rows ---", ""]
+        blocks: list[str] = []
         for r in selected_rows:
             parts: list[str] = []
             for c, label in enumerate(headers):
@@ -412,4 +498,4 @@ class AuditViewerDialog(QDialog):
                 parts.append(f"{label}: {item.text() if item else ''}")
             blocks.append("\n".join(parts))
             blocks.append("")
-        self._hw_text.setPlainText("\n".join(blocks))
+        _DetailsDialog("\n".join(blocks), self).exec()

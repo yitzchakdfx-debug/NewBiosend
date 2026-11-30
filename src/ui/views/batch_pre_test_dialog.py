@@ -1,4 +1,10 @@
-"""Batch pre-test setup dialog for scanning multiple UUT serials."""
+"""Batch setup and LED check: scan the UUT serials, record each green LED.
+
+Customer GUI review (2026-11-30): the window is "Batch Setup & LED Check", the
+tick column is "UUT Detected", the green LED is an explicit ON / OFF choice per
+position (nothing pre-selected; OK needs one for every included position), and
+a channel whose 3316G S/N was never chosen shows "Not set" in red.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +12,7 @@ from typing import Callable
 
 from PySide6.QtCore import QEvent, Qt, QThread, Signal
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
     QDialog,
     QDialogButtonBox,
@@ -15,12 +22,15 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QHBoxLayout,
     QProgressBar,
+    QRadioButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from config import UUT_TYPES
-from logic.load_serials import load_serials
+from logic.load_serials import is_default_serial, load_serials
 from logic.models import BatchUnit
 
 # Two slots reading within this many volts of each other during the scan are
@@ -145,20 +155,23 @@ class BatchPreTestDialog(QDialog):
         on_led_failed: Callable[[BatchUnit, str, str], None] | None = None,
         parent=None,
     ) -> None:
-        """`require_led` adds the per-unit "LED ON" column (spec §1.1.4.2: the
-        LED check is the first test). `on_led_failed(unit, uut_type, tester)`
-        is called for each unit the operator confirms has no LED, so the caller
-        can record its FAIL report; that unit is then removed from the batch.
+        """`require_led` adds the per-unit "Green LED" ON / OFF column (spec
+        §1.1.4.2: the LED check is the first test). `on_led_failed(unit,
+        uut_type, tester)` is called for each unit marked OFF, so the caller can
+        record its FAIL report; that unit is then removed from the batch.
         """
         super().__init__(parent)
-        self.setWindowTitle("Batch Pre-Test Setup")
+        self.setWindowTitle("Batch Setup & LED Check" if require_led else "Batch Setup")
         self.resize(760 if require_led else 660, 460)
         self._require_led = require_led
         self._on_led_failed = on_led_failed
         self._serial_edits: list[QLineEdit] = []
         self._slot_indices: list[int] = []
         self._row_checks: list[QCheckBox] = []
-        self._led_checks: list[QCheckBox] = []
+        #: Per row: the exclusive ON / OFF pair (None selected until chosen).
+        self._led_groups: list[QButtonGroup] = []
+        self._led_on: list[QRadioButton] = []
+        self._led_off: list[QRadioButton] = []
         self._detected_slots: list[int] | None = None
 
         root = QVBoxLayout(self)
@@ -250,8 +263,8 @@ class BatchPreTestDialog(QDialog):
             on = self._slot_indices[idx] in detected
             chk.setChecked(on)
             self._serial_edits[idx].setEnabled(on)
-            if self._led_checks:
-                self._led_checks[idx].setEnabled(on)
+            if self._led_groups:
+                self._set_led_enabled(idx, on)
 
     # ------------------------------------------------------------------
     # Layout helpers
@@ -275,14 +288,24 @@ class BatchPreTestDialog(QDialog):
         self._serial_edits.clear()
         self._slot_indices.clear()
         self._row_checks.clear()
-        self._led_checks.clear()
+        self._led_groups.clear()
+        self._led_on.clear()
+        self._led_off.clear()
 
-        headers = ["", "Position", "Load channel", "Load serial", "UUT serial"]
+        headers = ["UUT Detected", "Position", "Load channel", "Load serial", "UUT serial"]
         if self._require_led:
-            headers.append("LED ON")
+            headers.append("Green LED")
         for col, text in enumerate(headers):
             lbl = QLabel(text)
             lbl.setObjectName("lbl_batch_header")
+            if col == 0:
+                lbl.setToolTip(
+                    "Ticked: a UUT was detected on this position (or added by hand).\n"
+                    "Tick or untick to add or remove a position from the batch."
+                )
+            if col == 5:
+                lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                lbl.setToolTip("Look at each unit: is its green LED ON and steady, or OFF?")
             self._grid.addWidget(lbl, 0, col)
 
         # Read once per dialog: the serials the Admin set in Connections.
@@ -304,28 +327,78 @@ class BatchPreTestDialog(QDialog):
             self._serial_edits.append(edit)
 
             chk = QCheckBox()
+            chk.setObjectName("chk_uut_present")
+            chk.setToolTip("UUT detected on this position - untick to leave it out")
             chk.toggled.connect(edit.setEnabled)
             chk.toggled.connect(self._on_check_toggled)
             self._row_checks.append(chk)
 
             if self._require_led:
-                # Never pre-ticked: the operator must look at the unit.
-                led = QCheckBox()
-                led.setObjectName("chk_led_on")
-                led.setToolTip("Tick when this unit's green LED is ON and steady.")
-                led.setEnabled(False)  # enabled only when its channel is ticked
-                chk.toggled.connect(led.setEnabled)
-                chk.toggled.connect(
-                    lambda on, led=led: None if on else led.setChecked(False)
-                )
-                self._led_checks.append(led)
-                self._grid.addWidget(led, row, 5, Qt.AlignmentFlag.AlignCenter)
+                # Nothing pre-selected: the operator must look at the unit and
+                # choose ON or OFF (customer GUI review: an unticked box could
+                # mean "off" or "not checked").
+                cell = QWidget()
+                cell_layout = QHBoxLayout(cell)
+                cell_layout.setContentsMargins(0, 0, 0, 0)
+                on_btn = QRadioButton("ON")
+                on_btn.setObjectName("led_on")
+                off_btn = QRadioButton("OFF")
+                off_btn.setObjectName("led_off")
+                group = QButtonGroup(self)
+                group.setExclusive(True)
+                group.addButton(on_btn)
+                group.addButton(off_btn)
+                cell_layout.addWidget(on_btn)
+                cell_layout.addWidget(off_btn)
+                self._led_groups.append(group)
+                self._led_on.append(on_btn)
+                self._led_off.append(off_btn)
+                led_idx = len(self._led_groups) - 1
+                self._set_led_enabled(led_idx, False)  # only when the channel is ticked
+                chk.toggled.connect(lambda on, i=led_idx: self._set_led_enabled(i, on))
+                self._grid.addWidget(cell, row, 5, Qt.AlignmentFlag.AlignCenter)
 
             self._grid.addWidget(chk, row, 0, Qt.AlignmentFlag.AlignCenter)
             self._grid.addWidget(QLabel(f"Position {slot}"), row, 1)
             self._grid.addWidget(QLabel(f"CH{slot}"), row, 2)
-            self._grid.addWidget(QLabel(load_serial_str), row, 3)
+            self._grid.addWidget(self._load_serial_label(load_serial_str), row, 3)
             self._grid.addWidget(edit, row, 4)
+
+    @staticmethod
+    def _load_serial_label(serial: str) -> QLabel:
+        """The module S/N, or a red "Not set" while it is still a default."""
+        if not is_default_serial(serial):
+            return QLabel(serial)
+        label = QLabel("Not set")
+        label.setObjectName("lbl_load_serial_not_set")
+        label.setStyleSheet("color: #dc2626; font-weight: bold;")
+        label.setToolTip(
+            f"No 3316G module S/N was chosen for this channel (default {serial}).\n"
+            "An Admin or Maintenance user chooses it in Connections > Load modules."
+        )
+        return label
+
+    def _set_led_enabled(self, idx: int, on: bool) -> None:
+        """Enable the ON / OFF pair of a row; an untick clears the choice."""
+        self._led_on[idx].setEnabled(on)
+        self._led_off[idx].setEnabled(on)
+        if not on:
+            self._clear_led(idx)
+
+    def _clear_led(self, idx: int) -> None:
+        group = self._led_groups[idx]
+        group.setExclusive(False)  # an exclusive group cannot uncheck its last button
+        self._led_on[idx].setChecked(False)
+        self._led_off[idx].setChecked(False)
+        group.setExclusive(True)
+
+    def _led_choice(self, idx: int) -> bool | None:
+        """True = ON, False = OFF, None = not chosen yet."""
+        if self._led_on[idx].isChecked():
+            return True
+        if self._led_off[idx].isChecked():
+            return False
+        return None
 
     def _on_check_toggled(self, checked: bool) -> None:
         """When a channel is ticked, focus its serial field for quick entry."""
@@ -354,11 +427,11 @@ class BatchPreTestDialog(QDialog):
                 nxt.setFocus(Qt.FocusReason.TabFocusReason)
                 nxt.selectAll()
                 return
-        # Last serial scanned: on to the first unticked LED box, else to OK -
+        # Last serial scanned: on to the first LED not chosen yet, else to OK -
         # the operator confirms the LEDs and starts the run, not the scanner.
-        for led in self._led_checks:
-            if led.isEnabled() and not led.isChecked():
-                led.setFocus(Qt.FocusReason.TabFocusReason)
+        for idx, on_btn in enumerate(self._led_on):
+            if on_btn.isEnabled() and self._led_choice(idx) is None:
+                on_btn.setFocus(Qt.FocusReason.TabFocusReason)
                 return
         self._ok_btn.setFocus(Qt.FocusReason.TabFocusReason)
 
@@ -386,49 +459,51 @@ class BatchPreTestDialog(QDialog):
             self._error.setText("Duplicate serial numbers are not allowed.")
             return
 
-        if self._require_led and not self._resolve_unlit_leds(active_indices, uut, tester):
-            return
+        if self._require_led:
+            missing = [i for i in active_indices if self._led_choice(i) is None]
+            if missing:
+                channels = ", ".join(f"CH{self._slot_indices[i]}" for i in missing)
+                self._error.setText(
+                    "Select ON or OFF for the green LED of every selected position "
+                    f"(missing: {channels})."
+                )
+                self._led_on[missing[0]].setFocus(Qt.FocusReason.OtherFocusReason)
+                return
+            if not self._resolve_unlit_leds(active_indices, uut, tester):
+                return
 
         self._error.clear()
         self.accept()
 
     def _resolve_unlit_leds(self, active_indices: list[int], uut: str, tester: str) -> bool:
-        """Ask about every active unit whose LED is not ticked. True = all lit.
+        """Fail every active unit marked OFF (after a confirmation). True = all ON.
 
-        "Forgot" sends the operator back to tick it. "Really off" records the
-        unit as a FAIL through `on_led_failed` and clears its serial so a
-        replacement can be scanned into the same channel. Either way the run
-        does not start until every unit in the batch has a lit LED.
+        Each OFF unit is recorded as a FAIL through `on_led_failed`; its serial
+        and LED choice are cleared so a replacement can be scanned into the same
+        channel. The run does not start until every unit in the batch is ON.
         """
         failed: list[str] = []
         for idx in active_indices:
-            if self._led_checks[idx].isChecked():
+            if self._led_choice(idx) is not False:
                 continue
             slot = self._slot_indices[idx]
             serial = self._serial_edits[idx].text().strip()
-            box = QMessageBox(self)
-            box.setIcon(QMessageBox.Icon.Warning)
-            box.setWindowTitle("LED not marked")
-            box.setText(f"CH{slot} - {serial}: the LED is not marked as ON.")
-            box.setInformativeText(
-                "Is the green LED really off, or did you forget to tick it?"
+            answer = QMessageBox.question(
+                self,
+                "Green LED OFF",
+                f"CH{slot} - {serial}: the green LED is OFF.\n\n"
+                "This unit fails the LED test (a FAIL report is written). Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
             )
-            forgot = box.addButton(
-                "I forgot - go back", QMessageBox.ButtonRole.RejectRole
-            )
-            really_off = box.addButton(
-                "LED is really OFF - fail this unit",
-                QMessageBox.ButtonRole.DestructiveRole,
-            )
-            box.setDefaultButton(forgot)
-            box.exec()
-            if box.clickedButton() is not really_off:
-                self._led_checks[idx].setFocus(Qt.FocusReason.OtherFocusReason)
+            if answer != QMessageBox.StandardButton.Yes:
+                self._led_off[idx].setFocus(Qt.FocusReason.OtherFocusReason)
                 return False
             if self._on_led_failed is not None:
                 self._on_led_failed(self._unit_for_row(idx, led_verdict=False), uut, tester)
             failed.append(serial)
             self._serial_edits[idx].clear()
+            self._clear_led(idx)
             self._serial_edits[idx].setFocus(Qt.FocusReason.OtherFocusReason)
 
         if not failed:
@@ -459,7 +534,7 @@ class BatchPreTestDialog(QDialog):
         )
 
     def result_dict(self) -> dict[str, object]:
-        # Accept is only reached once every active unit's LED is ticked.
+        # Accept is only reached once every active unit's LED is ON.
         verdict = True if self._require_led else None
         units = [
             self._unit_for_row(idx, led_verdict=verdict)

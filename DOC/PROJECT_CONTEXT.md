@@ -1110,8 +1110,150 @@ the GUI**, with the GUI monitoring it.
   shown" is written. Every step of the check goes to the trace and the encrypted
   log, and errors in it are caught (2026-11-01: on a station the warning did not
   appear and, with no console in the EXE, left no trace).
+- **Service program missing (2026-11-30).** If `EM5406_XmlTransfer.exe` is not
+  in the installation folder (`xml_transfer.service_missing()`; Windows locks a
+  running EXE, so it can only be gone while the service is stopped), the GUI
+  cannot start it and says so instead of blaming MES: the MES LED turns red
+  "MES: transfer service missing - reinstall"; after login a warning
+  (`SERVICE_MISSING_TEXT`, expected path) is shown and audited ("XML transfer
+  service missing at startup"); the trace and encrypted log get one error line;
+  Results > XML Transfer shows "Missing"; and the end-of-run warning uses the
+  same text and title "XML transfer service missing" (still cleared only by
+  Admin/Maintenance; audit rows end with "(transfer service missing)").
+  Testing is not blocked; XMLs stay in `Pending` and are sent once the service
+  is reinstalled.
 - **Unhandled exceptions** in the GUI go to `data/logs/errors.log`
   (`main._install_error_log`), since the windowed EXE has no console.
+
+## Connections dialog checks (customer GUI review, 2026-11-30)
+
+The customer asked for visible, objective verification on the Connections page
+instead of screenshots of configured values (`CONNECTIONS_REVIEW_PLAN.md`).
+
+- **Check connection** (Admin, under the load address): checks the address in
+  the field (else `.env`) with the toolbar LED's `PingProbe`: ping and a 4001
+  open/RST for LAN, device presence for COM/USB (never opened). Result line:
+  "Connection status: Connected / Not detected / Not answering on port 4001 -
+  switch the 3300G off and on"; Simulator and "no address" are stated. It is
+  **disabled while a run is active** (the load has one TCP connection), and
+  `PingProbe._wire_lock` keeps it from overlapping the LED's own check.
+- **Check folder** (Admin, MES folder row): `xml_transfer.check_access` (exists,
+  write, read back, delete), the same check the service and the startup gate use.
+  "Available - folder exists and is writable" or "Not available: <reason>. XML
+  reports will remain in the local Pending folder…"; an empty field with no
+  `XML_EXPORT_DIR` reads "Not set".
+- Both run once when the dialog opens and on each click; editing the field
+  clears the result; every result is written to the audit log ("Connections
+  check - electronic load" / "Connections check - MES folder", with the address
+  and result), which is the evidence QA cites.
+- Texts use the customer's wording. The backend note says only "Backend changes"
+  (customer's choice), although the **load address is also applied only after a
+  restart** (`resolved_visa_resource` is cached for the exit load-off). A MES
+  folder that cannot be written still blocks Save (no "Save anyway").
+
+## Customer GUI review, round 2 (2026-11-30)
+
+Plan and per-item status: `GUI_REVIEW_ROUND2_PLAN.md` (repo root). The seven
+open decisions were made the same day (see "Decisions" at the end of this
+section).
+
+- **Names.** Login window title and heading "Power Supply ATE - Login"
+  (`version.LOGIN_TITLE`); main screen page heading "Power Supply ATE - Test
+  Execution" (`MAIN_PAGE_TITLE`). `APP_TITLE` (product name) is unchanged in the
+  main window title, About and messages.
+- **Logs window.** Timestamps shown as `2026-11-04 13:07:04 +02:00`
+  (`audit_viewer_dialog.display_timestamp`; stored values unchanged - local time,
+  the offset Windows applied on that date); first column "Record ID"; search
+  hint names the columns; "View Selected Details" opens its own window (it used
+  to overwrite the hardware trace); "Decrypt && View" (a single `&` is a Qt
+  mnemonic and showed as a double space). Hardware logs are opened only through
+  `SecureLogger.verify_file`: name `sys_YYYYMMDD.dat`, 1 byte - 50 MB, every
+  line's Fernet/HMAC checked and **counted** (no silent skipping), record
+  structure, record dates vs the file-name date, SHA-256 of the file; the result
+  heads the text and problems pop a warning; every open is audited ("Hardware
+  log opened", user, hash, counts). Deleted whole lines are not detectable (no
+  hash chain) - noted as a limit.
+- **Test Version Selection** (was "Test Selection"): columns Test Name, UUT Type,
+  Version, **Status** (Active = the version loaded now), **Created On**
+  (`YYYY-MM-DD HH:MM:SS`; versions are never edited in place), **Created By**;
+  button "Load Selected Version" + confirmation "Load X V for UUT? It becomes
+  the active test." New `Capability.SELECT_TEST_VERSION`: Operator does not see
+  Select Test (button and File menu) and gets "Ask an Admin to load the test
+  version" if none is loaded. Admin only (decision 2): Maintenance does not
+  see it either.
+- **Version Manager:** same columns as above, subtitle "Imported Test Sequences
+  (Admin only).", "Edit && Save as New Version...", normal-size Close (bottom
+  right, also in View). The **active version cannot be deleted**; deleting
+  another asks with its name. A version that **test runs used cannot be
+  deleted** either (decision 3): "... was used by test runs and cannot be
+  deleted - it is kept for traceability" (no count shown).
+  `test_versions.version_has_runs()` checks `test_runs.test_version_id` (new
+  column, added to an existing database at start; every saved run stores the
+  catalog version it ran, `TestRunnerThread(test_version_id=...)`) and, for runs
+  saved before the column existed, the audit log's `script=<test> <version>`
+  entries (the label must end there: "V1" is not "V1.0"). Fails closed: if the
+  check cannot be made nothing is deleted.
+- **Batch Setup & LED Check** (title; "Batch Setup" when no LED step): first
+  column **"UUT Detected"** (ticked by the 24 V scan, or by hand); "Green LED" ON / OFF radio buttons per position, none
+  pre-selected; OK refused until every ticked position has one; OFF asks once and
+  records the unit as an LED FAIL (same `on_led_failed` path as before); the
+  "I forgot" pop-up is gone. A channel whose S/N is still a placeholder
+  (`load_serials.is_default_serial`: empty, `PRODIGIT-CHn`, `LOAD-CHn`) shows
+  red "Not set" with a tooltip - a warning only, OK is not blocked (decision 4);
+  the `PRODIGIT-CHn` defaults stay.
+- **Main screen.**
+  - Test list shows general names only (`test_groups.list_title`): "LED
+    Indication - Manual Green LED Test", "Polarity - Positive Test", "Low Load
+    Stability Test - CR Mode", "High Load Burn-In Test - CR Mode"; the live
+    resistance/time-point detail moved to the tooltip (no script step names
+    with times any more). Report/XML test names are unchanged.
+  - Results table has a **Unit** column (Value / Min / Max are bare numbers).
+    A merged time-point row keeps the units inside Value (it mixes V, A, W, Ω);
+    its Unit is that of Min/Max. Hidden for roles without
+    `VIEW_MEASURED_DETAIL`, like Value/Min/Max.
+  - LED value **ON / OFF** (screen, PDF, CSV; `report_generator.yes_no_text(value,
+    row)`), failure text "FAIL - LED OFF". Polarity value **Positive** /
+    "Negative / no voltage" (`polarity_text`; screen, PDF, CSV), voltage in the
+    tooltip. **XML unchanged**: Polarity still carries the voltage (Appendix B).
+  - Live pane: **Power = Voltage x Current of the two values shown** (GUI), and
+    the engine no longer queries `MEAS:POW?` for the live pane (`_emit_live`
+    drops a load "W" and computes V x I) - one command fewer per sample.
+  - **Report power = V x I** (decision 5): a `measpower` step takes Voltage x
+    Current already read at the same report point (`report_test`,
+    `report_index`) instead of querying `MEAS:POW?` (`TestRunnerThread.
+    _power_from_point`; reset at each point's Voltage step, so nothing carries
+    over between points, loops or units; logged "Power = V x I = ..."). PDF,
+    CSV and XML therefore show P = V x I exactly. Power has no limits, so no
+    verdict changes. A script that reads power without V and I at that point
+    still gets the load's value.
+  - Total bar: rounded and at least 1 % once anything is done (it showed 0 %
+    because the first steps are 0.4 % of a 32-minute run and `int()` truncated).
+  - During a run the test list, Select All / Clear All, "Save reports", "Repeat
+    test" and "Stop on fail" are locked (`ControlPanelWidget.set_running_state`
+    -> `running_changed` -> `MainWindow._lock_test_selection`).
+  - "Save as log" -> **"Save reports (PDF + XML to MES)"** (unticked = no PDF and
+    no XML); only a role with `Capability.SKIP_REPORTS` (Admin) may untick it -
+    for everyone else it is ticked and locked, also enforced where the reports
+    are written (decision 7). "Loops" -> **"Repeat test" N "times"** with a tooltip (unticked = once;
+    input check and Polarity once). **Stop on fail** is shown ticked and locked
+    for everyone: a production run always stops a UUT at its first failure (per
+    UUT, other channels continue) - the box never had an effect there.
+  - **Simulator:** a role without `Capability.RUN_ON_SIMULATOR` (Operator) cannot
+    Start while the backend is simulated ("production testing is not allowed").
+    The "Simulator" LED stays visible to everyone.
+  - Distinct ribbon icons: `limits.svg`, `logs.svg`, `versions.svg`.
+- **Test list ticking is Admin only** (decision 6): `SELECT_STEPS` removed from
+  Maintenance. Maintenance keeps spec §1.1.4.3 "execute individual test
+  scenarios" through **Run step** (`RUN_SINGLE_STEP`: one whole test, no report).
+- **XML `<Result>` of a test not performed is empty** (customer request,
+  2026-11-30; was `N/A`): `report_xml.NOT_PERFORMED_RESULT`. Its measurement
+  `<Value>`s were already empty. PDF/CSV/screen still show N/A. **The MES schema
+  delivered with RC4 (`EM5406_Tester_Report.xsd`, `ResultType` = Pass / Fail /
+  N/A) must admit the empty value** - update it in the next delivery.
+- **Decisions (2026-11-30):** 1 keep our Limits Cancel wording; 2 Select Test
+  Admin only; 3 block deleting a used version (no count shown); 4 placeholder
+  load S/N = warning only; 5 report P = V x I; 6 test-list ticking Admin only;
+  7 "Save reports" locked on for non-Admin.
 
 ## .env keys
 
@@ -1143,7 +1285,7 @@ LOAD_RESISTANCE_50W_OHM   # 12.5 — legacy scripts still named "50W"
 | §1.1.4.3 Maintenance role, single-scenario execution, **no reports** | `logic/roles.py`; `MainWindow._on_run_single_step`; gates in `_finalize_run_reports`, `ReportGenerator`, and `TestRunnerThread(persist_runs=…)` |
 | §1.1.4.4 Note 1 — admin-updatable XML template | `logic/report_templates.py` + `ui/views/report_templates_dialog.py` |
 | §1.1.4.4 Note 2 — admin-updatable PDF template, changes reflected in the report | same; consumed by `write_pdf_report`, which calls `read_pdf_template()` per report so a save applies to the next report with no restart. Verified by mutating each field with a unique token and inspecting the rendered flowables: `title`, `subtitle`, `header_fields`, `detail_columns` and `test_sections` all propagate. `summary_columns` is **CSV-only** and deliberately does not — the PDF always uses `detail_columns` because Appendix A requires the measured values regardless of the operator's role |
-| §1.1.4.5 failed test → later tests **N/A** | `skipped` flag carried through `BatchUnitReport.rows()`; `N/A` in PDF/CSV and empty `<Value/>` in XML |
+| §1.1.4.5 failed test → later tests **N/A** | `skipped` flag carried through `BatchUnitReport.rows()`; `N/A` in PDF/CSV; in XML empty `<Value/>` and (customer request 2026-11-30) empty `<Result/>` |
 | §1.1.4.5 "proceed only if the previous test has passed" | `TestRunnerThread.__init__`: `self._stop_on_fail = stop_on_fail or production_flow`. A production run **always** halts on the first failure — the caller's flag can add stopping, never remove it. Previously it was honoured as given and the "Stop on fail" checkbox ships unticked, so any step lacking the `Critical` keyword continued after a failure. The checkbox now only matters in Maintenance, where continuing past a failure is a legitimate diagnostic |
 | §1.1.4.3 no configuration privileges for production roles | A role with `SELECT_STEPS` can untick steps, and deselected steps are filtered before execution so they leave no `N/A` row. `BatchUnitReport.step_coverage()` records `"17 / 20 (partial)"` into `meta["steps_executed"]`, feeds the `{{steps_executed}}` XML placeholder. The PDF header shows **"Tests Passed: X / 4"** instead (2026-10-28, `report_generator._tests_passed`): report tests whose every row passed, out of the template's test sections (a test with no row, e.g. Polarity after an LED fail, counts as not passed), with "(partial run)" appended when steps were deselected, so a reduced run can still never read as a full pass. `read_pdf_template` swaps a saved template's old `["Tests Executed", "steps_executed"]` row for `["Tests Passed", "tests_passed"]` |
 | §1.1.7.1 Polarity = voltage readback, load OFF | the engine's `_check_polarity` gate, which issues its own `loadoff` and waits `_POLARITY_SETTLE_MS` (3 s) immediately before reading — not a script step, so the load-off and settle cannot be reordered away from the measurement |

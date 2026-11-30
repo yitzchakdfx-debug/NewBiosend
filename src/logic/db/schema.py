@@ -67,6 +67,15 @@ def create_tables(db_path, default_admin_username: str,
             end_time TEXT
         );"""
         )
+        run_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(test_runs);").fetchall()
+        }
+        if "test_version_id" not in run_cols:
+            # Which catalog version the run used (customer GUI review: a
+            # version with runs cannot be deleted). NULL for runs saved before
+            # this column existed; those are found through the audit log.
+            conn.execute("ALTER TABLE test_runs ADD COLUMN test_version_id INTEGER;")
         conn.execute(
             """CREATE TABLE IF NOT EXISTS test_results (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

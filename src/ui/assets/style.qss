@@ -29,7 +29,7 @@ QLabel#login_product {
 
 QLabel#login_title {
     color: #102A43;
-    font-size: 20pt;
+    font-size: 15pt;
     font-family: "Segoe UI", Arial, sans-serif;
     font-weight: 800;
 }

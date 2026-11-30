@@ -161,15 +161,23 @@ def _measurement_block(parent: ET.Element, rows: list[dict[str, Any]], suffix: s
             _quantity_element(parent, f"{quantity}{suffix}", quantity, row)
 
 
-def _test_result(rows: list[dict[str, Any]]) -> str:
-    """Aggregate row outcomes into the single Pass/Fail/N/A the schema allows.
+#: `<Result>` of a test that was not performed (spec §1.1.4.5: after a failure
+#: the later tests are not run). Left empty at the customer's request
+#: (2026-11-30, instead of "N/A"); the PDF still shows N/A. The MES schema's
+#: ResultType must admit the empty value.
+NOT_PERFORMED_RESULT = ""
 
-    Same rule as the PDF (`report_generator`): N/A only when nothing ran, and a
-    skipped step does not fail a test whose executed steps all passed - so the
-    XML and the PDF of one unit can never disagree.
+
+def _test_result(rows: list[dict[str, Any]]) -> str:
+    """Aggregate row outcomes into the single Pass / Fail / empty the MES takes.
+
+    Same rule as the PDF (`report_generator`): "not performed" only when
+    nothing ran (empty here, N/A in the PDF), and a skipped step does not fail
+    a test whose executed steps all passed - so the XML and the PDF of one unit
+    can never disagree.
     """
     if all(row.get("skipped") for row in rows):
-        return "N/A"
+        return NOT_PERFORMED_RESULT
     if all(row.get("passed") for row in rows if not row.get("skipped")):
         return "Pass"
     return "Fail"

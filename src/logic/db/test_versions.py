@@ -93,6 +93,33 @@ def delete_test_version(db_path: Path, version_id: int) -> None:
         conn.commit()
 
 
+def version_has_runs(db_path: Path, version_id: int) -> bool:
+    """True if any test run used this version (it must then be kept).
+
+    Runs saved since 2026-11-30 carry `test_runs.test_version_id`. Older runs
+    do not; for them the audit log is searched: every run start, completion,
+    stop and LED-at-setup failure records `script=<test name> <version>`.
+    """
+    with open_conn(db_path) as conn:
+        if conn.execute(
+            "SELECT 1 FROM test_runs WHERE test_version_id = ? LIMIT 1;", (version_id,)
+        ).fetchone():
+            return True
+        row = conn.execute(
+            "SELECT test_name, version_name FROM test_versions WHERE id = ?;",
+            (version_id,),
+        ).fetchone()
+        if row is None:
+            return False
+        label = f"script={row['test_name']} {row['version_name']}"
+        details = conn.execute(
+            "SELECT details FROM audit_logs WHERE details LIKE ? ;",
+            (f"%{label}%",),
+        ).fetchall()
+    # The label must end there: "script=x V1" is not a run of "x V1.0".
+    return any(f"{label} " in f"{d['details']} " for d in details)
+
+
 def version_exists(db_path: Path, test_name: str, version_name: str) -> bool:
     with open_conn(db_path) as conn:
         row = conn.execute(

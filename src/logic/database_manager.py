@@ -97,6 +97,9 @@ class DatabaseManager:
     def delete_test_version(self, version_id: int) -> None:
         test_versions.delete_test_version(self._db_path, version_id)
 
+    def version_has_runs(self, version_id: int) -> bool:
+        return test_versions.version_has_runs(self._db_path, version_id)
+
     def version_exists(self, test_name: str, version_name: str) -> bool:
         return test_versions.version_exists(self._db_path, test_name, version_name)
 

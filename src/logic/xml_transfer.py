@@ -47,6 +47,17 @@ MES_UNAVAILABLE_TEXT = (
     "transferred automatically after communication is restored."
 )
 
+#: The service program shipped next to EM5406_Tester.exe.
+SERVICE_EXE_NAME = "EM5406_XmlTransfer.exe"
+
+#: Shown when that program is not in the installation folder (deleted or not
+#: installed): the GUI cannot start it, so nothing reaches MES until it is back.
+SERVICE_MISSING_TEXT = (
+    f"The XML transfer service is missing: {SERVICE_EXE_NAME} was not found in the "
+    "installation folder. XML reports are saved locally but will NOT be sent to "
+    "MES until the software is reinstalled."
+)
+
 
 # --------------------------------------------------------------------- paths
 def xml_root() -> Path:
@@ -348,12 +359,38 @@ def service_running(status: dict | None = None) -> bool:
     return (time.time() - beat) < STALE_AFTER_SECONDS
 
 
+def service_program() -> Path:
+    """The file `start_service` runs: the service EXE next to the GUI's EXE,
+    or `xml_service.py` when running from source."""
+    import sys
+
+    from paths import is_frozen
+
+    if is_frozen():
+        return Path(sys.executable).resolve().parent / SERVICE_EXE_NAME
+    return Path(__file__).resolve().parent.parent / "xml_service.py"
+
+
+def service_missing() -> bool:
+    """True when the service program is not in the installation folder.
+
+    Windows locks a running EXE, so it can only be gone while the service is
+    stopped; the GUI then cannot start it and reports it as missing (not as
+    "MES unavailable") so the station knows to reinstall.
+    """
+    try:
+        return not service_program().is_file()
+    except OSError:
+        return True
+
+
 def start_service() -> bool:
     """Start the service if it is not running. Returns True if a start was attempted.
 
     Backup for the Task Scheduler entry: the GUI calls this at startup and when
     it sees the service has stopped. A second copy exits at once (mutex), so a
-    start while one is already running is harmless.
+    start while one is already running is harmless. Returns False when the
+    service program is missing (see `service_missing`).
     EM5406_XML_SERVICE_AUTOSTART=0 turns this off (automated tests).
     """
     import subprocess
@@ -365,13 +402,10 @@ def start_service() -> bool:
         return False
     if service_running():
         return False
-    if is_frozen():
-        exe = Path(sys.executable).resolve().parent / "EM5406_XmlTransfer.exe"
-        if not exe.is_file():
-            return False
-        command = [str(exe)]
-    else:
-        command = [sys.executable, str(Path(__file__).resolve().parent.parent / "xml_service.py")]
+    program = service_program()
+    if not program.is_file():
+        return False
+    command = [str(program)] if is_frozen() else [sys.executable, str(program)]
     flags = 0
     if sys.platform == "win32":
         flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP

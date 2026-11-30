@@ -19,7 +19,7 @@ from logic.auth_manager import AuthManager
 from logic.database_manager import DatabaseManager
 from paths import resource_path
 from ui.ui_helpers import attach_password_visibility_toggle
-from version import APP_TITLE
+from version import LOGIN_TITLE
 
 
 class LoginDialog(QDialog):
@@ -28,11 +28,13 @@ class LoginDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
 
-        self.setWindowTitle(APP_TITLE)
+        # Customer GUI review: window title and page heading name the system,
+        # not the supplier or the product code.
+        self.setWindowTitle(LOGIN_TITLE)
         self.setObjectName("login_dialog")
 
         # Size similar to the mockup
-        self.setFixedSize(390, 580)
+        self.setFixedSize(430, 580)
 
         self._user_info: dict = {}
         self._auth = AuthManager()
@@ -47,7 +49,7 @@ class LoginDialog(QDialog):
         # White login card
         card = QFrame()
         card.setObjectName("login_card")
-        card.setFixedWidth(310)
+        card.setFixedWidth(350)
 
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(32, 34, 32, 34)
@@ -67,17 +69,12 @@ class LoginDialog(QDialog):
             card_layout.addWidget(logo)
             card_layout.addSpacing(8)
 
-        # Title
-        title = QLabel(APP_TITLE)
-        title.setObjectName("login_product")
+        # Page heading - the same text as the window title.
+        title = QLabel(LOGIN_TITLE)
+        title.setObjectName("login_title")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setWordWrap(True)
         card_layout.addWidget(title)
-
-        subtitle = QLabel("Login")
-        subtitle.setObjectName("login_title")
-        subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        card_layout.addWidget(subtitle)
 
         card_layout.addSpacing(20)
 

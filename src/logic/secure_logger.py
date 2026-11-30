@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import re
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from threading import Lock
@@ -26,6 +29,75 @@ _MIGRATED_MARKER = ".log_key_v2"
 _LEGACY_BACKUP_DIR = "legacy_backup"
 
 _logger_singleton: SecureLogger | None = None
+
+#: Only daily hardware-log files are opened by the Logs viewer (customer GUI
+#: review 2026-11-30: no arbitrary files), and only up to this size.
+LOG_FILE_NAME = re.compile(r"^sys_(\d{8})\.dat$", re.IGNORECASE)
+MAX_LOG_FILE_BYTES = 50 * 1024 * 1024
+_RECORD_KEYS = ("ts", "category", "payload")
+
+
+@dataclass
+class LogFileCheck:
+    """What `SecureLogger.verify_file` found, so nothing is hidden from the reader.
+
+    Every line is a Fernet token, whose HMAC-SHA256 fails if a single byte was
+    changed: such lines are counted in `rejected`, not silently dropped.
+    """
+
+    path: Path
+    size: int = 0
+    sha256: str = ""
+    file_day: date | None = None
+    lines: int = 0
+    records: list[dict[str, Any]] = field(default_factory=list)
+    #: Failed the integrity check (wrong password, changed or damaged line).
+    rejected: int = 0
+    #: Decrypted, but not a log record (missing ts / category / payload).
+    malformed: int = 0
+    #: Records whose date is not the date in the file name.
+    other_day: int = 0
+
+    @property
+    def problems(self) -> list[str]:
+        out = []
+        if self.rejected:
+            out.append(f"{self.rejected} of {self.lines} line(s) failed the integrity check and are not shown")
+        if self.malformed:
+            out.append(f"{self.malformed} line(s) are not valid log records and are not shown")
+        if self.other_day:
+            out.append(
+                f"{self.other_day} record(s) are dated outside "
+                f"{self.file_day:%Y-%m-%d}, the date in the file name"
+            )
+        return out
+
+
+def log_file_problem(path: Path) -> str:
+    """"" if `path` is an acceptable hardware-log file (name, type, size), else why not."""
+    path = Path(path)
+    match = LOG_FILE_NAME.match(path.name)
+    if not match:
+        return (
+            f"{path.name} is not a hardware log file. Only daily logs named "
+            "sys_YYYYMMDD.dat can be opened."
+        )
+    try:
+        datetime.strptime(match.group(1), "%Y%m%d")
+    except ValueError:
+        return f"{path.name}: the date in the file name is not valid."
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        return f"{path}: {exc}"
+    if size == 0:
+        return f"{path.name} is empty."
+    if size > MAX_LOG_FILE_BYTES:
+        return (
+            f"{path.name} is {size / 1_048_576:.1f} MB - larger than a daily log can be "
+            f"({MAX_LOG_FILE_BYTES // 1_048_576} MB)."
+        )
+    return ""
 
 
 def _derive_fernet(password: str, salt: bytes = _SALT) -> Fernet:
@@ -161,6 +233,50 @@ class SecureLogger:
                     except (InvalidToken, json.JSONDecodeError):
                         continue
         return out
+
+    @staticmethod
+    def verify_file(file_path: Path, password: str) -> LogFileCheck:
+        """Read a daily log with every check the Logs viewer shows.
+
+        Raises ValueError when the file is not an acceptable log file (see
+        `log_file_problem`). Lines are checked one by one; the counts in the
+        result say how many could not be shown and why.
+        """
+        path = Path(file_path)
+        problem = log_file_problem(path)
+        if problem:
+            raise ValueError(problem)
+        data = path.read_bytes()
+        check = LogFileCheck(path=path, size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        check.file_day = datetime.strptime(LOG_FILE_NAME.match(path.name).group(1), "%Y%m%d").date()
+        day_text = check.file_day.isoformat()
+        keys = (_derive_fernet(password), _derive_fernet(password, _LEGACY_SALT))
+        for raw in data.splitlines():
+            raw = raw.strip()
+            if not raw:
+                continue
+            check.lines += 1
+            plain = None
+            for key in keys:
+                try:
+                    plain = key.decrypt(raw)
+                    break
+                except InvalidToken:
+                    continue
+            if plain is None:
+                check.rejected += 1
+                continue
+            try:
+                record = json.loads(plain.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                record = None
+            if not isinstance(record, dict) or any(k not in record for k in _RECORD_KEYS):
+                check.malformed += 1
+                continue
+            if not str(record.get("ts", "")).startswith(day_text):
+                check.other_day += 1
+            check.records.append(record)
+        return check
 
     def read_file(self, file_path: Path, password: str) -> list[dict[str, Any]]:
         """Decrypt all records from an arbitrary ``.dat`` file."""

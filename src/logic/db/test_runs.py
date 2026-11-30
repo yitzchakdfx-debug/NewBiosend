@@ -13,8 +13,9 @@ def save_run(db_path: Path, record: TestRunRecord) -> int:
         cur = conn.cursor()
         cur.execute(
             "INSERT INTO test_runs "
-            "(operator, part_number, serial_number, overall_passed, start_time, end_time) "
-            "VALUES (?, ?, ?, ?, ?, ?);",
+            "(operator, part_number, serial_number, overall_passed, start_time, end_time, "
+            "test_version_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?);",
             (
                 record.operator,
                 record.part_number,
@@ -22,6 +23,7 @@ def save_run(db_path: Path, record: TestRunRecord) -> int:
                 int(record.overall_passed),
                 record.start_time.isoformat(),
                 record.end_time.isoformat() if record.end_time else None,
+                record.test_version_id,
             ),
         )
         run_id = int(cur.lastrowid)

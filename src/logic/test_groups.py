@@ -69,6 +69,28 @@ def _time_points(steps: Iterable[TestStep]) -> list[tuple[str, str]]:
     return seen
 
 
+def list_title(group: TestGroup) -> str:
+    """The general name shown in the test list (customer GUI review 2026-11-30).
+
+    Holds nothing the Limits screen can change (times, resistance), so it never
+    goes stale: "LED Indication - Manual Green LED Test", "Polarity - Positive
+    Test", "Low Load Stability Test - CR Mode", "High Load Burn-In Test - CR
+    Mode". Tests of other scripts keep their own name.
+    """
+    name = group.name.strip().lower()
+    if group.is_polarity:
+        return "Polarity - Positive Test"
+    if name.startswith("led indication"):
+        return "LED Indication - Manual Green LED Test"
+    mode, _ohms = _resistance(group.steps)
+    suffix = f" - {mode} Mode" if mode else ""
+    if name.startswith("low load"):
+        return f"Low Load Stability Test{suffix}"
+    if name.startswith("burn-in") or name.startswith("high load"):
+        return f"High Load Burn-In Test{suffix}"
+    return group.name
+
+
 def _detail(group: TestGroup, expected: str, is_led: bool, polarity_settle_s: float) -> str:
     """The one-line description shown under the test's name."""
     if group.is_polarity:

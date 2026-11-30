@@ -34,6 +34,9 @@ MES_TEXT = {
     "ok": "MES: Available",
     "down": "MES: Unavailable",
     "reconnecting": "MES: transfer service stopped",
+    # EM5406_XmlTransfer.exe not in the installation folder: it cannot be
+    # started, so nothing is sent until the software is reinstalled.
+    "missing": "MES: transfer service missing - reinstall",
     "unknown": "MES: checking...",
 }
 
@@ -99,6 +102,11 @@ class PingProbe(QObject):
 
     result = Signal(str)
 
+    #: Shared by every probe (the toolbar LED and Connections > Check
+    #: connection): the 3300G accepts one TCP connection, so two checks must
+    #: never open it at the same moment. A second check waits for the first.
+    _wire_lock = threading.Lock()
+
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._busy = False
@@ -136,7 +144,8 @@ class PingProbe(QObject):
     def _run_resource(self, resource: str) -> None:
         state = "down"
         try:
-            state = "ok" if self._resource_present(resource) else "down"
+            with PingProbe._wire_lock:
+                state = "ok" if self._resource_present(resource) else "down"
         finally:
             self._busy = False
         self.result.emit(state)
@@ -174,13 +183,14 @@ class PingProbe(QObject):
     def _run(self, host: str, port: int | None) -> None:
         state = "down"
         try:
-            if self._ping(host):
-                state = "ok" if port is None or self._port_open(host, port) else "port"
-                # Ping answers, the port does not: the 3300G is most likely
-                # holding the session a pulled cable left behind. Free it and
-                # look again (see drivers.link_recovery).
-                if state == "port" and kick_stale_session(host, port) and self._port_open(host, port):
-                    state = "ok"
+            with PingProbe._wire_lock:
+                if self._ping(host):
+                    state = "ok" if port is None or self._port_open(host, port) else "port"
+                    # Ping answers, the port does not: the 3300G is most likely
+                    # holding the session a pulled cable left behind. Free it and
+                    # look again (see drivers.link_recovery).
+                    if state == "port" and kick_stale_session(host, port) and self._port_open(host, port):
+                        state = "ok"
         finally:
             self._busy = False
         self.result.emit(state)

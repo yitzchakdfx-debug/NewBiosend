@@ -50,11 +50,12 @@ from drivers.factory import LAST_TEST_KEY, create_driver, is_simulated, resolve_
 from drivers.prodigit_visa import normalize_resource
 from logic.database_manager import DatabaseManager
 from logic.report_templates import read_pdf_template
-from logic.test_groups import TestGroup, always_step_names, build_test_groups
+from logic.test_groups import TestGroup, always_step_names, build_test_groups, list_title
 from ui.report_worker import ReportWorker
 from logic.models import ScriptDocument, TestResultPayload
 from logic.report_generator import (
-    HIDDEN_LIMIT_TEXT, is_yes_no, limits_hidden, sanitize_path_segment, yes_no_text,
+    HIDDEN_LIMIT_TEXT, is_polarity_row, is_yes_no, limits_hidden, polarity_text,
+    sanitize_path_segment, yes_no_text,
 )
 from logic.roles import Capability, can
 from logic.script_manager import ScriptManager, ScriptParseError
@@ -81,7 +82,7 @@ from logic import report_paths
 from ui.widgets.result_row_delegate import ResultRowDelegate
 from ui.widgets.wrap_item_delegate import WrapItemDelegate
 from ui.views.about_dialog import AboutDialog
-from version import APP_TITLE, __version__
+from version import APP_TITLE, MAIN_PAGE_TITLE, __version__
 
 
 # The spec Rev.1.1 sequence (§1.1.6-§1.1.7): CR mode, 5.76 ohm / 2.0 ohm, load
@@ -106,6 +107,11 @@ class _ResizeRelay(QObject):
             # event, so measuring now would still see the old column width.
             QTimer.singleShot(0, self._callback)
         return False
+
+
+#: Results table: Test Name, Value, Min, Max, Unit, Result.
+_RESULT_COLUMNS = 6
+_RESULT_COL = 5
 
 
 def _format_measurement(value: float) -> str:
@@ -178,6 +184,8 @@ class MainWindow(QMainWindow):
         #: False until the startup MES-folder check passed or was authorized.
         self._mes_gate_ok = False
         self._last_service_start = 0.0
+        #: The "service program missing" error is logged once, not every 3 s.
+        self._service_missing_logged = False
         # Pin the station's hardware config now, while the window is opening and
         # before the admin can reach the Connections dialog. The factory caches on
         # first read, so without this the first read could happen *after* a
@@ -197,7 +205,10 @@ class MainWindow(QMainWindow):
             # Roles that cannot pick individual steps start with no script at
             # all and must choose a product first.
             self._active_script_path = Path()
-            self.label_active_script.setText("No test - use Select Test.")
+            self.label_active_script.setText(
+                "No test - use Select Test." if self._can(Capability.SELECT_TEST_VERSION)
+                else "No test - ask an Admin to load a test."
+            )
             self.test_list.clear()
             self._catalog_test_name = ""
             self._catalog_uut_type = ""
@@ -233,10 +244,11 @@ class MainWindow(QMainWindow):
             theme_fallback = SP.SP_DialogYesButton if is_dark else SP.SP_DialogNoButton
             self.btn_toggle_theme.setIcon(self._icon(theme_name, theme_fallback))
         self.btn_load_script.setIcon(self._icon("folder", SP.SP_DirOpenIcon))
-        self.btn_limits.setIcon(self._icon("list", SP.SP_FileDialogListView))
+        # Each button its own icon (customer GUI review: Limits and Logs looked the same).
+        self.btn_limits.setIcon(self._icon("limits", SP.SP_FileDialogListView))
         self.btn_run_step.setIcon(self._icon("play", SP.SP_MediaPlay))
-        self.btn_versions.setIcon(self._icon("list", SP.SP_FileDialogDetailedView))
-        self.btn_audit.setIcon(self._icon("list", SP.SP_FileDialogListView))
+        self.btn_versions.setIcon(self._icon("versions", SP.SP_FileDialogDetailedView))
+        self.btn_audit.setIcon(self._icon("logs", SP.SP_FileDialogContentsView))
         self.btn_logout.setIcon(self._icon("logout", SP.SP_ArrowBack))
         self.btn_exit.setIcon(self._icon("power", SP.SP_DialogCloseButton))
 
@@ -247,8 +259,9 @@ class MainWindow(QMainWindow):
         menu = self.menuBar()
 
         file_menu = menu.addMenu("&File")
-        file_menu.addAction("&Select Test...", self.load_script)
-        file_menu.addSeparator()
+        if self._can(Capability.SELECT_TEST_VERSION):
+            file_menu.addAction("&Select Test...", self.load_script)
+            file_menu.addSeparator()
         file_menu.addAction("E&xit", self.close)
 
         test_menu = menu.addMenu("&Test")
@@ -297,7 +310,7 @@ class MainWindow(QMainWindow):
 
     def _apply_role_permissions(self) -> None:
         show_detail = self._can(Capability.VIEW_MEASURED_DETAIL)
-        for column in (1, 2, 3):  # Min / Max / Value
+        for column in (1, 2, 3, 4):  # Value / Min / Max / Unit
             self.results_table.setColumnHidden(column, not show_detail)
 
         self.btn_versions.setVisible(self._can(Capability.MANAGE_VERSIONS))
@@ -306,6 +319,8 @@ class MainWindow(QMainWindow):
         self.btn_run_step.setVisible(self._can(Capability.RUN_SINGLE_STEP))
 
         self.btn_load_script.setText("Select Test")
+        # Customer GUI review: an Operator runs only the active test.
+        self.btn_load_script.setVisible(self._can(Capability.SELECT_TEST_VERSION))
 
         # Live readings are for every role; the message log stays diagnostic.
         self.bottom_tabs.setTabVisible(
@@ -318,6 +333,20 @@ class MainWindow(QMainWindow):
         self.btn_select_all_tests.setVisible(list_actions_visible)
         self.btn_clear_all_tests.setVisible(list_actions_visible)
 
+        # A production run always stops a UUT at its first failure (per UUT;
+        # the other channels go on), whatever this box says - so it is shown
+        # as it really is: on, and not changeable.
+        panel = self.control_panel
+        panel.chk_stop_on_fail.setChecked(True)
+        panel.role_locked.add(panel.chk_stop_on_fail)
+        panel.chk_stop_on_fail.setEnabled(False)
+        # Customer GUI review, decision 7: in production every UUT needs its
+        # PDF and its XML for MES - only an Admin may run without reports.
+        if not self._can(Capability.SKIP_REPORTS):
+            panel.chk_save_log.setChecked(True)
+            panel.role_locked.add(panel.chk_save_log)
+            panel.chk_save_log.setEnabled(False)
+
     def open_version_manager(self) -> None:
         if not self._can(Capability.MANAGE_VERSIONS):
             return
@@ -329,6 +358,7 @@ class MainWindow(QMainWindow):
             current_username=str(self._user_info.get("username", "")),
             script_manager=self._script_manager,
             employee_id=str(self._user_info.get("employee_id", "")),
+            active_version_id=self._catalog_version_id,
             parent=self,
         )
         dialog.exec()
@@ -364,7 +394,11 @@ class MainWindow(QMainWindow):
         if not self._can(Capability.VIEW_AUDIT_LOG):
             QMessageBox.warning(self, "Not allowed", "Only Admin users can open the audit log.")
             return
-        AuditViewerDialog(parent=self).exec()
+        AuditViewerDialog(
+            parent=self,
+            username=str(self._user_info.get("username", "")),
+            employee_id=str(self._user_info.get("employee_id", "")),
+        ).exec()
 
     def open_user_management(self) -> None:
         if not self._can(Capability.MANAGE_USERS):
@@ -384,6 +418,9 @@ class MainWindow(QMainWindow):
             employee_id=str(self._user_info.get("employee_id", "")),
             role=self._current_role(),
             parent=self,
+            # "Check connection" must not open the load's one TCP connection
+            # while a run is using it.
+            run_active=self._run_active(),
         ).exec()
 
     def open_report_templates_dialog(self) -> None:
@@ -646,6 +683,12 @@ class MainWindow(QMainWindow):
 
         main_layout.addLayout(ribbon)
 
+        # Customer GUI review: the page names the system and what it is for.
+        self.lbl_page_header = QLabel(MAIN_PAGE_TITLE)
+        self.lbl_page_header.setObjectName("page_header")
+        self.lbl_page_header.setStyleSheet("font-size: 14pt; font-weight: bold;")
+        main_layout.addWidget(self.lbl_page_header)
+
         main_row = QHBoxLayout()
         main_row.setContentsMargins(0, 0, 0, 0)
         main_row.setSpacing(8)
@@ -723,23 +766,26 @@ class MainWindow(QMainWindow):
         else:
             self.edit_filter_results = None
 
-        self.results_table = QTableWidget(0, 5)
+        # Unit column (customer GUI review): Min and Max are bare numbers, so
+        # their unit is shown in a column of its own, as on the Limits screen.
+        self.results_table = QTableWidget(0, _RESULT_COLUMNS)
         self.results_table.setObjectName("results_table")
         self.results_table.setHorizontalHeaderLabels(
-            ["Test Name", "Value", "Min", "Max", "Result"]
+            ["Test Name", "Value", "Min", "Max", "Unit", "Result"]
         )
         header = self.results_table.horizontalHeader()
         header.setStretchLastSection(False)
         header.setSectionsMovable(True)
-        for col in range(4):
+        for col in range(_RESULT_COL):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(_RESULT_COL, QHeaderView.ResizeMode.Stretch)
         self.results_table.setColumnWidth(0, 250)
         # Value is wide enough for a merged measurement point
         # ("25.62 V · 0.436 A · 11.18 W · 57.6 Ω"); Min/Max hold one number.
-        self.results_table.setColumnWidth(1, 240)
+        self.results_table.setColumnWidth(1, 270)
         self.results_table.setColumnWidth(2, 70)
         self.results_table.setColumnWidth(3, 70)
+        self.results_table.setColumnWidth(4, 50)
         # Re-flow row heights when the table changes width: a wrapped failure
         # reason otherwise keeps the height it got while its column was narrow.
         # The stretching Result column does not emit sectionResized on a window
@@ -752,7 +798,7 @@ class MainWindow(QMainWindow):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
         self.results_table.setItemDelegateForColumn(
-            4, ResultRowDelegate(self.results_table)
+            _RESULT_COL, ResultRowDelegate(self.results_table)
         )
         center_layout.addWidget(self.results_table, stretch=1)
 
@@ -841,6 +887,7 @@ class MainWindow(QMainWindow):
         v_splitter.setHandleWidth(4)
 
         self.control_panel.start_requested.connect(self._on_start_clicked)
+        self.control_panel.running_changed.connect(self._lock_test_selection)
         self.control_panel.stop_requested.connect(self.stop_tests)
         self.control_panel.edit_part_number.textEdited.connect(
             self._mark_part_number_user_edited
@@ -895,7 +942,7 @@ class MainWindow(QMainWindow):
                 self.results_table.setRowHidden(row, False)
                 continue
             name_item = self.results_table.item(row, 0)
-            result_item = self.results_table.item(row, 4)
+            result_item = self.results_table.item(row, _RESULT_COL)
             haystack = " ".join(
                 i.text().lower() for i in (name_item, result_item) if i is not None
             )
@@ -914,6 +961,19 @@ class MainWindow(QMainWindow):
         self.is_dark_mode = not self.is_dark_mode
         self._apply_theme_file()
         self._update_icons(self.is_dark_mode)
+
+    def _lock_test_selection(self, running: bool) -> None:
+        """No change to the test selection while a run is active (customer GUI
+        review): the run executes what was ticked at Start."""
+        self.btn_select_all_tests.setEnabled(not running)
+        self.btn_clear_all_tests.setEnabled(not running)
+        for i in range(self.test_list.count()):
+            item = self.test_list.item(i)
+            if running:
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+            else:
+                group = self._group_for_item(item)
+                self._apply_test_item_permissions(item, fixed=bool(group and group.is_polarity))
 
     def _apply_test_item_permissions(self, item: QListWidgetItem, *, fixed: bool = False) -> None:
         """`fixed` rows (the engine's Polarity Check) are always on: in a
@@ -950,7 +1010,7 @@ class MainWindow(QMainWindow):
         th = self.test_thread
         if th is None:
             return
-        # Checked first, ahead of the role and "Save as log" gates: an operator
+        # Checked first, ahead of the role and "Save reports" gates: an operator
         # Stop is not a unit result, so nothing about it may be archived or left
         # cached for a manual export from the Results menu.
         reports = th.report_snapshots()
@@ -993,8 +1053,10 @@ class MainWindow(QMainWindow):
                 "Maintenance mode - no test report generated for this run."
             )
             return
-        if not self.control_panel.chk_save_log.isChecked():
-            self.append_trace("Save as log disabled - skipping PDF archive.")
+        if not self.control_panel.chk_save_log.isChecked() and self._can(
+            Capability.SKIP_REPORTS
+        ):
+            self.append_trace("Save reports unchecked - no PDF or XML report for this run.")
             return
         # Kept in a list, not a single attribute. A parallel run calls this once
         # per UUT in a tight loop, and a lone slot meant unit N+1 overwrote unit
@@ -1035,13 +1097,19 @@ class MainWindow(QMainWindow):
         self._report_workers = [w for w in self._report_workers if self._is_running(w)]
 
     def load_script(self) -> None:
-        """Load a test from the database catalog (temp file) for every role."""
+        """Load a test version from the database catalog; it becomes the active test."""
+        if not self._can(Capability.SELECT_TEST_VERSION):
+            if self._active_document is None:
+                QMessageBox.information(
+                    self, "Select Test", "No test is loaded. Ask an Admin to load the test version to run."
+                )
+            return
         if self._run_active():
             # The run is using the active script, and its report takes the
             # test name and version from it.
             QMessageBox.information(self, "Select Test", "Stop the test before selecting another test.")
             return
-        dlg = SelectTestDialog(parent=self)
+        dlg = SelectTestDialog(parent=self, active_version_id=self._catalog_version_id)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         path = dlg.selected_path()
@@ -1226,18 +1294,18 @@ class MainWindow(QMainWindow):
             POLARITY_SETTLE_S,
         )
         for index, group in enumerate(self._test_groups):
-            text = f"{index + 1}. {group.name}"
-            if group.detail:
-                # No indent: a wrapped detail line then keeps the same left edge.
-                text += f"\n{group.detail}"
-            item = QListWidgetItem(text)
+            # General names only (customer GUI review): the values the Limits
+            # screen can change (resistance, times) would make a description
+            # go stale, so they are in the tooltip, built from the live script.
+            item = QListWidgetItem(f"{index + 1}. {list_title(group)}")
             item.setData(Qt.ItemDataRole.UserRole, index)
-            item.setToolTip(
-                "Run by the engine right after the LED check: load OFF, settle, "
-                "then read the output voltage. Always performed in production."
-                if group.is_polarity
-                else "Steps:\n" + "\n".join(group.step_names)
-            )
+            tip = [group.name] + ([group.detail] if group.detail else [])
+            if group.is_polarity:
+                tip.append(
+                    "Run right after the LED check: load OFF, settle, then read the "
+                    "output voltage. Always performed in production."
+                )
+            item.setToolTip("\n".join(tip))
             self._apply_test_item_permissions(item, fixed=group.is_polarity)
             item.setCheckState(Qt.CheckState.Checked)
             self.test_list.addItem(item)
@@ -1297,6 +1365,16 @@ class MainWindow(QMainWindow):
         # disabled during a run; this guard covers the menu entry too.
         if self._run_active():
             QMessageBox.information(self, "Busy", "A test is already running.")
+            return
+        if is_simulated() and not self._can(Capability.RUN_ON_SIMULATOR):
+            # Customer GUI review: no production run on the simulator - its
+            # reports would look real.
+            QMessageBox.warning(
+                self,
+                "Simulator mode",
+                "The station is in Simulator mode - production testing is not allowed.\n\n"
+                "Ask an Admin to select the real electronic load (Connections).",
+            )
             return
         if not self._mes_gate_ok:
             # Customer POD: an unreachable MES folder is reported, and cleared
@@ -1406,6 +1484,7 @@ class MainWindow(QMainWindow):
             batch_units=[unit],
             script_manager=self._script_manager,
             logical_script_name=logical_script_name,
+            test_version_id=self._catalog_version_id,
             persist_runs=self._can(Capability.ARCHIVE_RUN),
         )
         thread.log_msg.connect(self.append_trace)
@@ -1514,16 +1593,26 @@ class MainWindow(QMainWindow):
         col = self._live_columns.get(int(data.get("slot", 0)))
         if col is None:
             return
+        shown: dict[str, float] = {}
         for row, key in enumerate(self._LIVE_QUANTITIES):
-            if key not in data:
-                continue
-            try:
-                text = f"{float(data[key]):.2f}"
-            except (TypeError, ValueError):
-                continue
             item = self.live_table.item(row, col)
+            if key == "W" or item is None:
+                continue
+            if key in data:
+                try:
+                    item.setText(f"{float(data[key]):.2f}")
+                except (TypeError, ValueError):
+                    pass
+            try:
+                shown[key] = float(item.text())
+            except ValueError:
+                pass
+        # P = V x I of the two values on the screen (customer GUI review), so
+        # anyone can check the line: 24.43 V x 4.17 A = 101.87 W.
+        if "W" in self._LIVE_QUANTITIES and "V" in shown and "A" in shown:
+            item = self.live_table.item(list(self._LIVE_QUANTITIES).index("W"), col)
             if item is not None:
-                item.setText(text)
+                item.setText(f"{shown['V'] * shown['A']:.2f}")
 
     def _wire_test_thread_signals(self, thread: TestRunnerThread, row: UnitProgressRow) -> None:
         """Connect a runner thread to the UI. Shared by production and maintenance runs.
@@ -1590,8 +1679,7 @@ class MainWindow(QMainWindow):
         rows = self.control_panel.show_unit_progress(
             [(1, "MAINT")], self._step_delay_s, self._step_label
         )
-        self.control_panel.btn_stop.setEnabled(True)
-        self.control_panel.btn_start.setEnabled(False)
+        self.control_panel.set_running_state(True)  # also locks the run options
         self._clear_trace()
         self.append_trace(f"Maintenance run: {sorted(selection)}")
         # The runner builds its default unit on slot 1 with this serial.
@@ -1609,6 +1697,7 @@ class MainWindow(QMainWindow):
             serial_number="MAINT",
             script_manager=self._script_manager,
             logical_script_name=self._catalog_test_name or self._active_script_path.stem,
+            test_version_id=self._catalog_version_id,
             production_flow=False,
             persist_runs=False,
             polarity_check=polarity_only,
@@ -1640,8 +1729,7 @@ class MainWindow(QMainWindow):
         self._batch_fail_count = 0
         self._units_counted_failed: set[str] = set()
 
-        self.control_panel.btn_stop.setEnabled(True)
-        self.control_panel.btn_start.setEnabled(False)
+        self.control_panel.set_running_state(True)  # also locks the run options
 
         loop_count = (
             self.control_panel.spin_loops.value()
@@ -1688,6 +1776,7 @@ class MainWindow(QMainWindow):
             script_manager=self._script_manager,
             start_time=started,
             logical_script_name=logical_script_name,
+            test_version_id=self._catalog_version_id,
             persist_runs=self._can(Capability.ARCHIVE_RUN),
         )
         self._wire_test_thread_signals(self.test_thread, self._unit_rows[batch_units[0].slot_index])
@@ -2198,7 +2287,8 @@ class MainWindow(QMainWindow):
         unit = str(result.get("unit", "") or "")
         note = str(result.get("note", "") or "")
         if unit == "pass":  # a PromptYesNo step such as the LED check
-            return "FAIL - answered Fail"
+            answer = yes_no_text(result.get("value"), result)
+            return "FAIL - LED OFF" if answer == "OFF" else f"FAIL - answered {answer}"
         value, lo, hi = result.get("value"), result.get("min"), result.get("max")
         measured = ""
         if result.get("is_measurement", True) and isinstance(value, (int, float)) and math.isfinite(value):
@@ -2227,12 +2317,19 @@ class MainWindow(QMainWindow):
             status = self._failure_text(result)
         is_measurement = bool(result.get("is_measurement", True)) and not skipped
 
+        value_tip = ""
         if is_measurement:
-            unit_str = result["unit"]
-            if is_yes_no(result):  # the LED check: its answer, not "1 pass"
-                val_str = yes_no_text(result["value"])
+            unit_str = "Ω" if str(result["unit"]).lower() == "ohm" else str(result["unit"])
+            if is_yes_no(result):  # the LED check: the state seen, ON / OFF
+                val_str = yes_no_text(result["value"], result)
+                unit_str = HIDDEN_LIMIT_TEXT
+            elif is_polarity_row(result, test_name):
+                # Positive / Negative; the voltage it was judged on in the tooltip.
+                val_str = polarity_text(result)
+                value_tip = f"{_format_measurement(result['value'])} {unit_str}".rstrip()
+                unit_str = HIDDEN_LIMIT_TEXT
             else:
-                val_str = f"{_format_measurement(result['value'])} {unit_str}".rstrip()
+                val_str = _format_measurement(result["value"])
             if limits_hidden(result, test_name):
                 min_str = max_str = HIDDEN_LIMIT_TEXT
             else:
@@ -2242,16 +2339,21 @@ class MainWindow(QMainWindow):
             val_str = _NA
             min_str = _NA
             max_str = _NA
+            unit_str = _NA
 
         self.results_table.setItem(row, 0, QTableWidgetItem(test_name))
-        self.results_table.setItem(row, 1, QTableWidgetItem(val_str))
+        value_item = QTableWidgetItem(val_str)
+        if value_tip:
+            value_item.setToolTip(value_tip)
+        self.results_table.setItem(row, 1, value_item)
         self.results_table.setItem(row, 2, QTableWidgetItem(min_str))
         self.results_table.setItem(row, 3, QTableWidgetItem(max_str))
+        self.results_table.setItem(row, 4, QTableWidgetItem(unit_str))
 
         status_item = QTableWidgetItem(status)
         status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         status_item.setToolTip(status)
-        self.results_table.setItem(row, 4, status_item)
+        self.results_table.setItem(row, _RESULT_COL, status_item)
         if not passed and not skipped:
             # The reason can be wider than the column; let the row grow so it
             # wraps instead of being cut off with "...".
@@ -2288,7 +2390,7 @@ class MainWindow(QMainWindow):
             if key is None:
                 self._fill_result_row(row, test_name, result)
             else:
-                items = [QTableWidgetItem("") for _ in range(5)]
+                items = [QTableWidgetItem("") for _ in range(_RESULT_COLUMNS)]
                 for col, item in enumerate(items):
                     self.results_table.setItem(row, col, item)
                 entry = {"items": items, "members": [(test_name, result)], "result": result}
@@ -2394,18 +2496,24 @@ class MainWindow(QMainWindow):
         else:
             status = "PASS"
 
+        # Value keeps each reading's unit (the point mixes V, A, W and Ω); the
+        # Unit column is the unit of Min / Max - the limited quantity's.
+        limit_unit = ""
+        if limited is not None:
+            limit_unit = "Ω" if str(limited.get("unit", "")).lower() == "ohm" else str(limited.get("unit", ""))
         cells = [
             name,
             " · ".join(values) if values else _NA,
             _format_measurement(limited["min"]) if limited else _NA,
             _format_measurement(limited["max"]) if limited else _NA,
+            limit_unit or _NA,
             status,
         ]
         tooltip = "\n".join(tips)
         for col, (item, text) in enumerate(zip(entry["items"], cells)):
             item.setText(text)
-            item.setToolTip(tooltip if col < 4 else f"{status}\n\n{tooltip}")
-        entry["items"][4].setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item.setToolTip(tooltip if col < _RESULT_COL else f"{status}\n\n{tooltip}")
+        entry["items"][_RESULT_COL].setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         self.results_table.resizeRowToContents(row)
 
     def append_trace(self, msg: str) -> None:
@@ -2540,24 +2648,39 @@ class MainWindow(QMainWindow):
             not_sent = batch.get("not_sent") or []
             if not not_sent:
                 return
+            # The service program itself is gone: say so, instead of blaming
+            # the MES folder and promising a retry that will not happen.
+            missing = not xml_transfer.service_running() and xml_transfer.service_missing()
+            why = " (transfer service missing)" if missing else ""
             try:
                 DatabaseManager().log_audit_action(
-                    "MES warning shown - XML reports not transferred",
+                    f"MES warning shown - XML reports not transferred{why}",
                     username=str(self._user_info.get("username", "")),
                     employee_id=str(self._user_info.get("employee_id", "")),
                     details=", ".join(not_sent),
                 )
             except Exception:
                 pass
-            MesWarningDialog(
-                xml_transfer.MES_UNAVAILABLE_TEXT,
-                title="MES connection unavailable",
-                user_info=self._user_info,
-                action="MES warning dismissed - XML reports not transferred",
-                detail=(
+            if missing:
+                text = xml_transfer.SERVICE_MISSING_TEXT
+                title = "XML transfer service missing"
+                detail = (
+                    f"{len(not_sent)} XML report(s) are waiting in {xml_transfer.pending_dir()}. "
+                    "They are sent automatically once the software is reinstalled."
+                )
+            else:
+                text = xml_transfer.MES_UNAVAILABLE_TEXT
+                title = "MES connection unavailable"
+                detail = (
                     f"{len(not_sent)} XML report(s) are waiting in {xml_transfer.pending_dir()}. "
                     "The transfer service retries every 60 seconds."
-                ),
+                )
+            MesWarningDialog(
+                text,
+                title=title,
+                user_info=self._user_info,
+                action=f"MES warning dismissed - XML reports not transferred{why}",
+                detail=detail,
                 parent=self,
             ).exec()
         except Exception as exc:
@@ -2585,9 +2708,26 @@ class MainWindow(QMainWindow):
             self._last_service_start = now
             self.append_trace("XML transfer service was not running - started it.")
 
+    def _service_is_missing(self) -> bool:
+        """True (and logged once) when EM5406_XmlTransfer.exe is not installed."""
+        if not xml_transfer.service_missing():
+            self._service_missing_logged = False
+            return False
+        if not self._service_missing_logged:
+            self._service_missing_logged = True
+            self._log_xml_check(
+                f"XML transfer service missing: {xml_transfer.service_program()} not found - "
+                "XML reports stay in Pending until the software is reinstalled",
+                error=True,
+            )
+        return True
+
     def _refresh_mes_led(self) -> None:
         status = xml_transfer.read_status()
         if not xml_transfer.service_running(status):
+            if self._service_is_missing():
+                self.mes_led.set_state("missing", xml_transfer.SERVICE_MISSING_TEXT)
+                return
             self.mes_led.set_state("reconnecting", "The XML transfer service is not running.")
             self._ensure_xml_service()
             return
@@ -2602,12 +2742,40 @@ class MainWindow(QMainWindow):
     def _startup_mes_check(self) -> None:
         """Customer POD: at startup, write/read/delete a test file in the MES folder."""
         self._ensure_xml_service()
+        if not xml_transfer.service_running() and self._service_is_missing():
+            self.mes_led.set_state("missing", xml_transfer.SERVICE_MISSING_TEXT)
+            self._show_service_missing_warning()
         self._mes_probe = MesAccessProbe(self)
         self._mes_probe.result.connect(self._on_startup_mes_result)
         self._mes_probe.start()
 
+    def _show_service_missing_warning(self) -> None:
+        """At startup: say plainly that the service program is gone (once no
+        other dialog is open). Testing is not blocked; reports stay in Pending."""
+        if self._closing:
+            return
+        if QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(500, self._show_service_missing_warning)
+            return
+        try:
+            DatabaseManager().log_audit_action(
+                "XML transfer service missing at startup",
+                username=str(self._user_info.get("username", "")),
+                employee_id=str(self._user_info.get("employee_id", "")),
+                details=str(xml_transfer.service_program()),
+            )
+        except Exception:
+            pass
+        QMessageBox.warning(
+            self,
+            "XML transfer service missing",
+            xml_transfer.SERVICE_MISSING_TEXT
+            + f"\n\nExpected file:\n{xml_transfer.service_program()}"
+            + "\n\nCall the system administrator to reinstall the software.",
+        )
+
     def _on_startup_mes_result(self, available: bool, reason: str) -> None:
-        if not xml_transfer.service_running():
+        if not xml_transfer.service_running() and not xml_transfer.service_missing():
             self.mes_led.set_state("ok" if available else "down", reason)
         if available:
             self._mes_gate_ok = True
@@ -2718,6 +2886,7 @@ class MainWindow(QMainWindow):
                 script_manager=self._script_manager,
                 start_time=started,
                 logical_script_name=logical_script_name,
+                test_version_id=self._catalog_version_id,
                 driver=shared_driver,
                 hw_lock=hw_lock,
                 skip_hw_lifecycle=True,

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Logs: a page with text lines and a folded corner -->
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <path d="M11 5 H30 L38 13 V43 H11 Z" fill="#ffffff" stroke="#1D4ED8" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M30 5 V13 H38" fill="none" stroke="#1D4ED8" stroke-width="3" stroke-linejoin="round"/>
+  <g stroke="#1D4ED8" stroke-width="3" stroke-linecap="round">
+    <line x1="17" y1="20" x2="32" y2="20"/>
+    <line x1="17" y1="27" x2="32" y2="27"/>
+    <line x1="17" y1="34" x2="27" y2="34"/>
+  </g>
+</svg>

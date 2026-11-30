@@ -85,6 +85,17 @@ class Capability(str, Enum):
     # S/N from the approved list, and adding/deleting entries of that list.
     SELECT_LOAD_SERIALS = "select_load_serials"
     MANAGE_LOAD_SERIALS = "manage_load_serials"
+    # Customer GUI review (2026-11-30): Operator and Maintenance run only the
+    # active test; choosing another version (which then becomes active) is
+    # Admin only.
+    SELECT_TEST_VERSION = "select_test_version"
+    # Start a run while the backend is the simulator. Never for production
+    # (Operator): a simulated run would produce real-looking reports.
+    RUN_ON_SIMULATOR = "run_on_simulator"
+    # Untick "Save reports": a run that leaves no PDF and no XML for MES.
+    # Admin only (customer GUI review, decision 7) - in production every UUT
+    # needs its report.
+    SKIP_REPORTS = "skip_reports"
 
 
 _OPERATOR: frozenset[Capability] = frozenset(
@@ -104,8 +115,10 @@ _OPERATOR: frozenset[Capability] = frozenset(
 _MAINTENANCE: frozenset[Capability] = frozenset(
     {
         Capability.RUN_SEQUENCE,
+        # Spec §1.1.4.3 "execute individual test scenarios" is the Run step
+        # button (one whole test, no report). Ticking/unticking the test list
+        # (SELECT_STEPS) is Admin only - customer GUI review, decision 6.
         Capability.RUN_SINGLE_STEP,
-        Capability.SELECT_STEPS,
         Capability.VIEW_MEASURED_DETAIL,
         Capability.VIEW_TRACE_LOG,
         Capability.AUTHORIZE_MES_OFFLINE,
@@ -113,6 +126,7 @@ _MAINTENANCE: frozenset[Capability] = frozenset(
         # Swaps a module and records which one is fitted, but only from the
         # Admin's list, so a typo cannot reach the reports.
         Capability.SELECT_LOAD_SERIALS,
+        Capability.RUN_ON_SIMULATOR,
     }
 )
 
