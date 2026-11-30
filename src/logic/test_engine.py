@@ -241,10 +241,6 @@ class TestRunnerThread(QThread):
         super().__init__()
         #: Stored with each saved run: a version that has runs cannot be deleted.
         self._test_version_id = test_version_id
-        #: V and I already read at the current report point (see
-        #: `_power_from_point`), and which point that is.
-        self._point_reads: dict[str, float] = {}
-        self._point_reads_key: tuple[str, int] | None = None
         self._script_path = Path(script_path)
         self._logical_script_name = logical_script_name.strip() or self._script_path.stem
         self._selected_names = set(selected_names)
@@ -508,7 +504,8 @@ class TestRunnerThread(QThread):
         The power shown is P = V x I of the voltage and current shown with it
         (customer GUI review 2026-11-30): the load's own power reading came from
         a different moment than V and I, so the screen did not add up (up to
-        3 %). The load's power is still what the report's Power steps record.
+        3 %). Screen only, as the customer asked (EXEC-006 "from the screen"):
+        the report's Power steps keep the load's own reading (`MEAS:POW?`).
         """
         unit = self._current_unit
         values = {k: v for k, v in values.items() if k != "W" and v is not None}
@@ -1440,11 +1437,6 @@ class TestRunnerThread(QThread):
         # Lets `_execute_command` recognise the LED step's PromptYesNo.
         self._current_step = step
         self._fail_note = ""
-        if step.report_quantity.strip().lower() == "voltage":
-            # A point starts with its voltage: nothing from an earlier unit,
-            # loop or point may reach this point's computed power.
-            self._point_reads = {}
-            self._point_reads_key = None
 
         step_ohms: float | None = None
         for idx, cmd in enumerate(step.commands, start=1):
@@ -1819,53 +1811,11 @@ class TestRunnerThread(QThread):
             )
             return answer_val
 
-        computed = self._power_from_point(name)
-        value = computed if computed is not None else self._hw_execute(name, args)
-        self._remember_point_read(name, value)
+        value = self._hw_execute(name, args)
         live_key = _LIVE_READING_KEYS.get(name)
         if live_key is not None and value is not None:
             self._emit_live({live_key: value})
         return value if name in self._hw.measurement_commands else None
-
-    def _point_key(self) -> tuple[str, int] | None:
-        """The report measurement point (test, index) the current step feeds."""
-        step = self._current_step
-        if step is None or not step.report_test:
-            return None
-        return (step.report_test, int(step.report_index or 0))
-
-    def _remember_point_read(self, name: str, value: float | None) -> None:
-        """Keep this point's V and I for `_power_from_point`."""
-        if name not in ("measvoltage", "meascurrent") or value is None:
-            return
-        key = self._point_key()
-        if key is None:
-            return
-        if self._point_reads_key != key:
-            self._point_reads_key = key
-            self._point_reads = {}
-        self._point_reads[name] = float(value)
-
-    def _power_from_point(self, name: str) -> float | None:
-        """Power = V x I of the same measurement point, or None to read the load.
-
-        Customer GUI review (2026-11-30, decision 5): the load's own power
-        reading (`MEAS:POW?`) is taken a moment after V and I, so the reported
-        P did not equal V x I of the reported V and I (up to 3 %). The report's
-        P is now computed from them - also one load query fewer per point.
-        Power has no limits in the spec, so no verdict changes. A script that
-        reads power without V and I at that point still gets the load's value.
-        """
-        if name != "measpower":
-            return None
-        key = self._point_key()
-        reads = self._point_reads if key is not None and key == self._point_reads_key else {}
-        v, i = reads.get("measvoltage"), reads.get("meascurrent")
-        if v is None or i is None:
-            return None
-        power = v * i
-        self._emit_log("info", f"Power = V x I = {v:g} V x {i:g} A = {power:.3f} W")
-        return power
 
     def resume(self) -> None:
         """Unblock a thread parked on a `Prompt`."""

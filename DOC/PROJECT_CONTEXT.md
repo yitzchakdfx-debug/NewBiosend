@@ -1194,7 +1194,7 @@ section).
   entries (the label must end there: "V1" is not "V1.0"). Fails closed: if the
   check cannot be made nothing is deleted.
 - **Batch Setup & LED Check** (title; "Batch Setup" when no LED step): first
-  column **"UUT Detected"** (ticked by the 24 V scan, or by hand); "Green LED" ON / OFF radio buttons per position, none
+  column **"UUT Present"** (SETUP-001 wording; ticked by the 24 V scan, or by hand; the tooltip says so); "Green LED" ON / OFF radio buttons per position, none
   pre-selected; OK refused until every ticked position has one; OFF asks once and
   records the unit as an LED FAIL (same `on_led_failed` path as before); the
   "I forgot" pop-up is gone. A channel whose S/N is still a placeholder
@@ -1218,14 +1218,10 @@ section).
   - Live pane: **Power = Voltage x Current of the two values shown** (GUI), and
     the engine no longer queries `MEAS:POW?` for the live pane (`_emit_live`
     drops a load "W" and computes V x I) - one command fewer per sample.
-  - **Report power = V x I** (decision 5): a `measpower` step takes Voltage x
-    Current already read at the same report point (`report_test`,
-    `report_index`) instead of querying `MEAS:POW?` (`TestRunnerThread.
-    _power_from_point`; reset at each point's Voltage step, so nothing carries
-    over between points, loops or units; logged "Power = V x I = ..."). PDF,
-    CSV and XML therefore show P = V x I exactly. Power has no limits, so no
-    verdict changes. A script that reads power without V and I at that point
-    still gets the load's value.
+  - **Report power is unchanged** - the load's own reading (`MEAS:POW?`) in
+    PDF, CSV and XML. EXEC-006 asked for V x I "from the screen" only; a
+    report-side V x I was built on 30-Nov and reverted the same day (decision
+    5 changed to "screen only").
   - Total bar: rounded and at least 1 % once anything is done (it showed 0 %
     because the first steps are 0.4 % of a 32-minute run and `int()` truncated).
   - During a run the test list, Select All / Clear All, "Save reports", "Repeat
@@ -1249,10 +1245,12 @@ section).
   2026-11-30; was `N/A`): `report_xml.NOT_PERFORMED_RESULT`. Its measurement
   `<Value>`s were already empty. PDF/CSV/screen still show N/A. **The MES schema
   delivered with RC4 (`EM5406_Tester_Report.xsd`, `ResultType` = Pass / Fail /
-  N/A) must admit the empty value** - update it in the next delivery.
+  N/A) rejects the empty value**; RC5 ships `MES_XML_Interface_v4` whose
+  `ResultType` admits "" (and keeps N/A, so files from older versions still
+  validate) and whose one-page summary says so. The MES side must install it.
 - **Decisions (2026-11-30):** 1 keep our Limits Cancel wording; 2 Select Test
   Admin only; 3 block deleting a used version (no count shown); 4 placeholder
-  load S/N = warning only; 5 report P = V x I; 6 test-list ticking Admin only;
+  load S/N = warning only; 5 P = V x I on the screen only (reports keep the load's reading); 6 test-list ticking Admin only;
   7 "Save reports" locked on for non-Admin.
 
 ## .env keys

@@ -1,7 +1,7 @@
 """Batch setup and LED check: scan the UUT serials, record each green LED.
 
 Customer GUI review (2026-11-30): the window is "Batch Setup & LED Check", the
-tick column is "UUT Detected", the green LED is an explicit ON / OFF choice per
+tick column is "UUT Present", the green LED is an explicit ON / OFF choice per
 position (nothing pre-selected; OK needs one for every included position), and
 a channel whose 3316G S/N was never chosen shows "Not set" in red.
 """
@@ -292,7 +292,7 @@ class BatchPreTestDialog(QDialog):
         self._led_on.clear()
         self._led_off.clear()
 
-        headers = ["UUT Detected", "Position", "Load channel", "Load serial", "UUT serial"]
+        headers = ["UUT Present", "Position", "Load channel", "Load serial", "UUT serial"]
         if self._require_led:
             headers.append("Green LED")
         for col, text in enumerate(headers):
@@ -328,7 +328,7 @@ class BatchPreTestDialog(QDialog):
 
             chk = QCheckBox()
             chk.setObjectName("chk_uut_present")
-            chk.setToolTip("UUT detected on this position - untick to leave it out")
+            chk.setToolTip("UUT present on this position (ticked automatically when detected) - untick to leave it out")
             chk.toggled.connect(edit.setEnabled)
             chk.toggled.connect(self._on_check_toggled)
             self._row_checks.append(chk)
