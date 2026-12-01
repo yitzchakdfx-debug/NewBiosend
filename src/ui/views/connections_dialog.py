@@ -340,6 +340,8 @@ class ConnectionsDialog(QDialog):
             self._initial_serials[slot] = initial
             serials_form.addRow(f"CH{slot} S/N", combo)
             self._fill_combo(slot, initial)
+            combo.currentIndexChanged.connect(lambda _i: self._mark_taken_serials())
+        self._mark_taken_serials()
         modules.addLayout(serials_form)
 
         if self._can_manage_serials:
@@ -506,9 +508,32 @@ class ConnectionsDialog(QDialog):
         combo.setCurrentIndex(idx if idx >= 0 else 0)
         combo.blockSignals(False)
 
+    def _mark_taken_serials(self) -> None:
+        """Grey out, in each channel's list, the S/Ns chosen on the other channels.
+
+        One module sits on one channel, so the same S/N cannot even be picked
+        twice (2026-12-01; before, it was only refused on Save, which stays as
+        a safety net). A value already stored twice stays shown until changed.
+        """
+        chosen = {slot: str(c.currentData() or "") for slot, c in self._serial_combos.items()}
+        for slot, combo in self._serial_combos.items():
+            model = combo.model()
+            for i in range(combo.count()):
+                serial = str(combo.itemData(i) or "")
+                owners = [
+                    s for s, value in chosen.items()
+                    if s != slot and serial and value.casefold() == serial.casefold()
+                ]
+                item = model.item(i) if hasattr(model, "item") else None
+                if item is None:
+                    continue
+                item.setEnabled(not owners)
+                item.setToolTip(f"Chosen for CH{owners[0]}" if owners else "")
+
     def _refresh_serial_choices(self) -> None:
         for slot, combo in self._serial_combos.items():
             self._fill_combo(slot, str(combo.currentData() or ""))
+        self._mark_taken_serials()
         self._list_widget.clear()
         self._list_widget.addItems(self._serial_list)
 

@@ -1167,6 +1167,15 @@ the GUI**, with the GUI monitoring it.
 - **Similar S/N note** (asked by the user): the same S/N on two channels is
   refused on Save, but a similar one (two digits swapped) is not - an orange
   note under Load modules says so, for Admin and Maintenance.
+- **Same S/N cannot even be picked** (asked by the user, 2026-12-01): a S/N
+  chosen on one channel is greyed out (tooltip "Chosen for CHn") in the other
+  channels' drop-downs and becomes free again when that channel changes
+  (`ConnectionsDialog._mark_taken_serials`, run on open, on every choice and
+  after Add / Delete in the list). "(not set)" is never greyed. The Save check
+  stays as a safety net (e.g. a value stored twice by an old version, shown
+  until changed). Blocking *similar* S/Ns was not done on purpose: real 3316G
+  serials of one batch differ by one digit (station: GE0160393 / GE0160394), so
+  any "similar" rule would refuse real modules.
 
 ## Connections dialog checks (customer GUI review, 2026-11-30)
 
