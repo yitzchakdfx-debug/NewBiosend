@@ -512,7 +512,15 @@ loses its report.
 **Load-link indicator** (2026-10-28, `ui/widgets/link_led.py`). A dot and a label
 in the toolbar, right of the active script: green "Load connected", orange
 "Load reconnecting...", red "No connection to load", grey "Load: not checked"
-(USB / no address) or "Simulator". Between runs `MainWindow._probe_link` pings
+or "Simulator". With **no load address** (USB auto-discovery) the probe looks for
+a Prolific USB-serial COM port (VID 067B - the 3300G's USB chip, PL2303TA /
+PL2303GC) by listing the ports only (`link_led.find_usb_load_port`, nothing is
+opened): green "Load connected" with "USB load on COMx (found automatically)" in
+the tooltip, red when none is found. Until 2026-12-01 it stayed grey "Load: not
+checked" between runs although the load was connected (seen on the station with
+a PL2303GC on COM21); Connections > Check connection with an empty address does
+the same check (Detected on COMx / Not detected) and audits it. A green probe
+also lets the after-loss load-off (`_loads_off_after_reconnect`) run on USB. Between runs `MainWindow._probe_link` pings
 the host parsed from `resolved_visa_resource()` every 5 s on a background thread
 (`PingProbe`) and, if it answers, opens a TCP connection to the control port and
 closes it at once with RST (`SO_LINGER 0`, frees the 3300G's one slot in ~0.1 s).
@@ -551,6 +559,17 @@ alone has a hole:
 4. **App exit.** `_release_load_on_exit` (from `_shutdown_threads`) opens a
    short-timeout connection purely to send `loadoff`, covering a session that
    closed without a run or after its thread had gone.
+   **Empty channels (2026-12-01).** On the station (USB, COM21, modules only in
+   CH3 / CH4) the exit took ~20 s and ended in "LOAD MAY STILL BE ON": CH1 did
+   not answer (no module), the driver's 15 s reconnect budget ran, the link was
+   then marked lost and CH2-CH4 were skipped - CH3 / CH4 were in fact off.
+   `_switch_all_loads_off` now uses `reconnect_on_error=False` (one try per
+   channel, 1.5 s timeout); if at least one channel answered, a channel that
+   timed out has no module (it cannot be on) and is only noted in the trace; no
+   answer from any channel, or a channel still ON, is a failure as before. Exit
+   on that station: 4.7 s, no warning. A "Switching the electronic load off..."
+   progress window shows each channel, so the exit no longer looks frozen. The
+   after-loss load-off (`_loads_off_after_reconnect`) uses the same function.
 
 **Every load-off selects its channel first** (2026-10-15). The 3300G applies
 `LOAD OFF` to the channel last selected with `CHAN n`. `_force_load_off` used to

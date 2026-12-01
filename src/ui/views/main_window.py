@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -1867,7 +1868,9 @@ class MainWindow(QMainWindow):
             return
         resource = normalize_resource(resolved_visa_resource())
         if not self._link_host and not resource:
-            self.link_led.set_state("unknown", "No load address set (auto-discovery)")
+            # No address: the run finds the load on USB by itself. Between runs
+            # look for its USB-serial port (listing only, nothing is opened).
+            self._ping.probe_usb_auto()
         elif QApplication.activeModalWidget() is not None:
             # A dialog (the channel scan, a run prompt) may be about to use the
             # load's one connection; the TCP check must not take it.
@@ -1883,6 +1886,13 @@ class MainWindow(QMainWindow):
         if self._link_host:
             how = "ping + control port" if self._link_port else "ping"
             self.link_led.set_state(state, f"Load at {self._link_host} ({how})")
+        elif not normalize_resource(resolved_visa_resource()):
+            port = self._ping.usb_port
+            self.link_led.set_state(
+                state,
+                f"USB load on {port} (found automatically)" if port
+                else "No USB load found (no Prolific USB-serial port) - check the USB cable and the load's power",
+            )
         else:
             self.link_led.set_state(state, f"Load at {resolved_visa_resource()} (USB/COM device present)")
         if state == "ok" and self._loads_unconfirmed:
@@ -2164,7 +2174,27 @@ class MainWindow(QMainWindow):
         the window closes (this runs from closeEvent while it is still shown):
         a silent trace line here is how loads were once left on unnoticed.
         """
-        failures = self._switch_all_loads_off()
+        # A visible "busy" window: switching off and reading back every channel
+        # takes a few seconds, and a frozen-looking window made the exit look
+        # stuck (station, 1-Dec-2026).
+        busy = QProgressDialog("Switching the electronic load off...", "", 0, len(load_serials()), self)
+        busy.setWindowTitle("Closing")
+        busy.setCancelButton(None)
+        busy.setMinimumDuration(0)
+        busy.setWindowModality(Qt.WindowModality.WindowModal)
+        busy.setValue(0)
+        busy.show()
+        QApplication.processEvents()
+
+        def step(slot: int) -> None:
+            busy.setLabelText(f"Switching the electronic load off... (CH{slot})")
+            busy.setValue(slot)
+            QApplication.processEvents()
+
+        try:
+            failures = self._switch_all_loads_off(progress=step)
+        finally:
+            busy.close()
         if not failures:
             self.append_trace("Load off verified on exit (all channels).")
             return
@@ -2179,13 +2209,34 @@ class MainWindow(QMainWindow):
             "disconnect the UUT.",
         )
 
-    def _switch_all_loads_off(self) -> list[str]:
-        """LOAD OFF on every channel, each read back. Returns the failures ([] = all off)."""
+    @staticmethod
+    def _is_no_answer(exc: Exception) -> bool:
+        """The channel did not answer at all (a read timed out)."""
+        text = f"{type(exc).__name__} {exc}".lower()
+        return "tmo" in text or "timeout" in text or "timed out" in text
+
+    def _switch_all_loads_off(self, progress=None) -> list[str]:
+        """LOAD OFF on every channel, each read back. Returns the failures ([] = all off).
+
+        A channel without a load module does not answer at all. Seen on the
+        station (1-Dec-2026, modules only in CH3 / CH4): the first silent
+        channel was taken for a lost link, the per-command reconnect budget
+        (15 s) ran, every later channel was then skipped as "link lost", and
+        the exit took ~20 s and ended in "LOAD MAY STILL BE ON" although CH3 /
+        CH4 were off. Now each channel gets one try with a short timeout and
+        no reconnect; when at least one channel answered, the link works and a
+        silent channel has no module - it cannot be on, so it is noted, not a
+        failure. A channel that answers and is still ON, or no answer from any
+        channel, is a failure as before.
+        """
         failures: list[str] = []
+        silent: list[str] = []
+        answered = 0
         try:
-            # Short timeout and no identity probe: the window is closing, so a
-            # missing instrument must not stall the exit.
-            driver = create_driver(timeout_ms=1500, probe_identity=False)
+            # Short timeout, no identity probe, no reconnect-and-retry: the
+            # window is closing, so a missing instrument or an empty slot must
+            # not stall the exit.
+            driver = create_driver(timeout_ms=1500, probe_identity=False, reconnect_on_error=False)
             try:
                 driver.connect()
                 # LOAD OFF acts on the selected channel only, so a bare one
@@ -2193,6 +2244,8 @@ class MainWindow(QMainWindow):
                 # turn, and read each back.
                 verify = getattr(driver, "load_off_verified", None)
                 for slot, load_serial in enumerate(load_serials(), start=1):
+                    if progress is not None:
+                        progress(slot)
                     try:
                         if hasattr(driver, "activate_slot"):
                             driver.activate_slot(slot, load_serial_number=load_serial)
@@ -2200,12 +2253,25 @@ class MainWindow(QMainWindow):
                             verify()
                         else:
                             driver.execute_command("loadoff", [])
+                        answered += 1
                     except Exception as exc:
-                        failures.append(f"CH{slot}: {exc}")
+                        if self._is_no_answer(exc):
+                            silent.append(f"CH{slot}: no answer ({exc})")
+                        else:
+                            failures.append(f"CH{slot}: {exc}")
             finally:
                 driver.disconnect()
         except Exception as exc:
             failures.append(f"instrument not reachable: {exc}")
+        if silent:
+            if answered:
+                self.append_trace(
+                    "Load off: no answer from "
+                    + ", ".join(s.split(":")[0] for s in silent)
+                    + " - no load module on that channel (the other channels answered)."
+                )
+            else:
+                failures.extend(silent)
         return failures
 
     def logout(self) -> None:

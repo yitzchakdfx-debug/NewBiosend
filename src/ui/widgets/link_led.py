@@ -41,6 +41,30 @@ MES_TEXT = {
 }
 
 
+#: USB vendor id of Prolific, the USB-to-serial chip of the 3300G's USB port
+#: (PL2303TA / PL2303GC). Windows lists it with every COM port, so the load can
+#: be found without opening any port.
+PROLIFIC_VID = 0x067B
+
+
+def find_usb_load_port() -> str:
+    """The COM port of a Prolific USB-serial device (the 3300G's USB), or "".
+
+    Lists the ports only - never opens one, so it cannot take the port from a
+    run or from the channel scan. Used when no load address is set (the run
+    then auto-discovers the load).
+    """
+    try:
+        from serial.tools import list_ports
+
+        for port in list_ports.comports():
+            if port.vid == PROLIFIC_VID:
+                return str(port.device)
+    except Exception:
+        pass
+    return ""
+
+
 def host_from_visa(resource: str) -> str:
     """IP/host of a `TCPIP0::192.168.16.123::4001::SOCKET` resource, else ""."""
     match = re.match(r"^\s*TCPIP\d*::([^:]+)::", resource or "", re.IGNORECASE)
@@ -110,6 +134,8 @@ class PingProbe(QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._busy = False
+        #: The COM port `probe_usb_auto` found ("" = none).
+        self.usb_port = ""
 
     def probe(self, host: str, port: int | None = None) -> None:
         if self._busy or not host:
@@ -140,6 +166,27 @@ class PingProbe(QObject):
             return
         self._busy = True
         threading.Thread(target=self._run_resource, args=(resource,), daemon=True).start()
+
+    def probe_usb_auto(self) -> None:
+        """No load address set: is a USB load (Prolific COM port) connected?
+
+        "ok" / "down"; the port found is kept in `usb_port` for the tooltip.
+        Added 2026-12-01: the indicator stayed grey "Load: not checked" between
+        runs although the load was connected by USB.
+        """
+        if self._busy:
+            return
+        self._busy = True
+        threading.Thread(target=self._run_usb_auto, daemon=True).start()
+
+    def _run_usb_auto(self) -> None:
+        port = ""
+        try:
+            port = find_usb_load_port()
+        finally:
+            self.usb_port = port
+            self._busy = False
+        self.result.emit("ok" if port else "down")
 
     def _run_resource(self, resource: str) -> None:
         state = "down"

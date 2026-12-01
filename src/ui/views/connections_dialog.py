@@ -57,7 +57,7 @@ from logic import uut_types as uut_type_config
 from logic.database_manager import DatabaseManager
 from logic.roles import Capability, can
 from ui.views.mes_dialogs import MesAccessProbe
-from ui.widgets.link_led import PingProbe, host_from_visa, port_from_visa
+from ui.widgets.link_led import PingProbe, find_usb_load_port, host_from_visa, port_from_visa
 
 #: Colours of the check results (green / red / neutral grey).
 _STATUS_STYLE = {
@@ -646,10 +646,21 @@ class ConnectionsDialog(QDialog):
             return
         resource = self._load_resource()
         if not resource:
-            self._set_status(
-                self._load_status, "neutral",
-                "No address set - the load is auto-discovered on USB.",
-            )
+            # The run auto-discovers the load on USB; show whether it is there.
+            port = find_usb_load_port()
+            now = f"{datetime.now():%H:%M:%S}"
+            if port:
+                self._set_status(
+                    self._load_status, "ok",
+                    f"Connection status: Detected - USB load on {port}, found automatically ({now})",
+                )
+            else:
+                self._set_status(
+                    self._load_status, "bad",
+                    "Connection status: Not detected - no USB load found; check the USB "
+                    f"cable and the load's power, or enter the load's address ({now})",
+                )
+            self._audit_check("Connections check - electronic load", "USB auto-discovery: " + (port or "not found"))
             return
         self._load_checking = True
         self._load_checked = resource
