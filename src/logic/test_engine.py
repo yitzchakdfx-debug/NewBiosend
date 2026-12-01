@@ -41,6 +41,7 @@ from logic.models import (
 )
 from logic.script_manager import ScriptManager, ScriptParseError
 from logic.secure_logger import get_secure_logger
+from logic.test_names import LED_TEST, POLARITY_TEST, VOLTAGE_PRESENCE_CHECK
 
 
 def _as_float(raw: str, fallback: float) -> float:
@@ -74,7 +75,7 @@ _OPERATOR_PROMPT_POLL_S = 0.2
 # Settling time between switching the load off and reading the polarity voltage.
 # Spec §1.1.7.1 specifies 3 seconds for this test.
 _POLARITY_SETTLE_MS = 3000
-#: Public view of the settle time, for UI text describing the Polarity Check.
+#: Public view of the settle time, for UI text describing the Polarity Test.
 POLARITY_SETTLE_S = _POLARITY_SETTLE_MS / 1000
 
 # How often a `Delay` samples current and power for the live-readings pane.
@@ -271,7 +272,7 @@ class TestRunnerThread(QThread):
         # not enter the production record.
         self._production_flow: bool = production_flow
         self._persist_runs: bool = persist_runs
-        # Maintenance-only: run the Polarity Check even though production_flow
+        # Maintenance-only: run the Polarity Test even though production_flow
         # is off (production always runs it as a gate). See test list groups.
         self._polarity_check: bool = polarity_check
         self._stop_requested = False
@@ -723,7 +724,7 @@ class TestRunnerThread(QThread):
             uut_type=self.uut_type,
             test_program_name=self._logical_script_name,
             overall_result="FAIL",
-            alert_message="LED indication not lit (recorded at pre-test setup).",
+            alert_message="LED indication not lit (recorded in Batch Setup & LED Check).",
             steps_selected=self._steps_selected,
             steps_available=self._steps_available,
         )
@@ -838,7 +839,7 @@ class TestRunnerThread(QThread):
             )
 
     def _backfill_polarity(self, record: TestRunRecord, unit: BatchUnit, loop_number: int) -> None:
-        """Add Polarity Check as N/A when a production run ended before it ran.
+        """Add Polarity Test as N/A when a production run ended before it ran.
 
         Polarity is an engine gate, not a script step, so the step backfill
         above cannot see it: an LED fail (at setup or in the run) or a failed
@@ -847,7 +848,7 @@ class TestRunnerThread(QThread):
         """
         if not self._production_flow:
             return
-        if any(r.get("test_name") == "Polarity Check" for r in record.results):
+        if any(r.get("test_name") == POLARITY_TEST for r in record.results):
             return
         payload: TestResultPayload = {
             "value": 0.0,
@@ -857,10 +858,10 @@ class TestRunnerThread(QThread):
             "passed": False,
             "is_measurement": False,
         }
-        fields = {"report_test": "Polarity Check", "report_quantity": "Voltage"}
-        self._emit_result(unit, "Polarity Check", {**payload, "skipped": True, "loop": loop_number, **fields})
+        fields = {"report_test": POLARITY_TEST, "report_quantity": "Voltage"}
+        self._emit_result(unit, POLARITY_TEST, {**payload, "skipped": True, "loop": loop_number, **fields})
         record.results.append(
-            {"test_name": "Polarity Check", "loop": loop_number, "skipped": True, **fields, **dict(payload)}
+            {"test_name": POLARITY_TEST, "loop": loop_number, "skipped": True, **fields, **dict(payload)}
         )
 
     def _run_single_unit_inner(
@@ -921,7 +922,7 @@ class TestRunnerThread(QThread):
                 steps_available=self._steps_available,
             )
 
-        # Maintenance can run the Polarity Check on its own (it has no script
+        # Maintenance can run the Polarity Test on its own (it has no script
         # steps — the engine performs it). Production runs it as a gate below.
         # Its result counts towards the unit's verdict: it used to be ignored,
         # so a reversed unit showed a FAIL row under a PASS banner.
@@ -950,7 +951,7 @@ class TestRunnerThread(QThread):
         if self._production_flow and not has_led_step:
             if not self._check_polarity(record, unit):
                 msg = (
-                    f"Polarity check failed for {unit.serial_number}"
+                    f"{POLARITY_TEST} failed for {unit.serial_number}"
                     f" at {unit.position_label}. Skipping report for this unit."
                 )
                 self.unit_alert.emit(msg)
@@ -1076,7 +1077,7 @@ class TestRunnerThread(QThread):
                     self._emit_total()
                     if not polarity_ok:
                         msg = (
-                            f"Polarity check failed for {unit.serial_number}"
+                            f"{POLARITY_TEST} failed for {unit.serial_number}"
                             f" at {unit.position_label}."
                         )
                         self._emit_log("error", f"CRITICAL ABORT: {msg}")
@@ -1148,7 +1149,7 @@ class TestRunnerThread(QThread):
         )
 
     def _check_input_connection(self, record: TestRunRecord, unit: BatchUnit) -> bool:
-        self.current_test.emit("Input Connection Check")
+        self.current_test.emit(VOLTAGE_PRESENCE_CHECK)
         self.progress_test.emit(0)
         meta = getattr(self, "_script_metadata", {})
         target = _as_float(meta.get("input_target", ""), self._connected_target_v)
@@ -1159,7 +1160,9 @@ class TestRunnerThread(QThread):
         try:
             value = self._hw_execute("readinput", [str(unit.slot_index)])
         except Exception as exc:
-            self._emit_log("error", f"{unit.serial_number}: input read failed: {exc}")
+            self._emit_log(
+                "error", f"{unit.serial_number}: {VOLTAGE_PRESENCE_CHECK} - read failed: {exc}"
+            )
             value = 0.0
             read_ok = False
         passed = min_v <= value <= max_v
@@ -1171,19 +1174,19 @@ class TestRunnerThread(QThread):
             "passed": passed,
             "is_measurement": True,
         }
-        self._emit_result(unit, "Input Connection Check", payload)
+        self._emit_result(unit, VOLTAGE_PRESENCE_CHECK, payload)
         record.results.append(
-            {"test_name": "Input Connection Check", "loop": 1, **dict(payload)}
+            {"test_name": VOLTAGE_PRESENCE_CHECK, "loop": 1, **dict(payload)}
         )
         if not passed:
             self._emit_log(
                 "error",
-                f"{unit.serial_number}: input voltage {value:g} V out of range"
+                f"{unit.serial_number}: {VOLTAGE_PRESENCE_CHECK} failed - {value:g} V out of range"
                 f" at {unit.position_label}.",
             )
             record.overall_passed = False
             # No output or a reversed UUT stops the run here, before the
-            # polarity gate. Left at that, the Polarity Check was backfilled
+            # polarity gate. Left at that, the Polarity Test was backfilled
             # N/A and the XML (which has no input-check element) showed four
             # N/A tests and no Fail at all (Req 19 on the station, 2026-11-11:
             # the 3316G reads about 0 V, not a negative voltage, when the UUT
@@ -1212,7 +1215,7 @@ class TestRunnerThread(QThread):
         """
         # Engine gates are not script steps, so they announce themselves for
         # the unit's progress row (otherwise it would still read "LED").
-        self.current_test.emit("Polarity Check")
+        self.current_test.emit(POLARITY_TEST)
         self.progress_test.emit(0)
         floor_v = self._polarity_floor_v()
         # §1.1.7.1 requires the readback with the load OFF, and 3 s to settle.
@@ -1226,19 +1229,19 @@ class TestRunnerThread(QThread):
             self._emit_log(
                 "error",
                 f"{unit.serial_number}: could not switch the load off before the"
-                f" polarity check: {exc}",
+                f" {POLARITY_TEST}: {exc}",
             )
         try:
             polarity = self._hw_execute("checkpolarity", [str(unit.slot_index)])
         except Exception as exc:
-            self._emit_log("error", f"{unit.serial_number}: polarity check failed: {exc}")
+            self._emit_log("error", f"{unit.serial_number}: {POLARITY_TEST} failed: {exc}")
             polarity = 0.0
         return self._record_polarity(record, unit, polarity, floor_v)
 
     def _record_polarity(
         self, record: TestRunRecord, unit: BatchUnit, polarity: float, floor_v: float
     ) -> bool:
-        """Record the Polarity Check row for `polarity` volts; True if it passed.
+        """Record the Polarity Test row for `polarity` volts; True if it passed.
 
         Shared by the polarity gate and the input check (a reading below the
         floor there is the same readback), so both write the identical row.
@@ -1256,17 +1259,17 @@ class TestRunnerThread(QThread):
             "passed": passed,
             "is_measurement": True,
         }
-        self._emit_result(unit, "Polarity Check", payload)
+        self._emit_result(unit, POLARITY_TEST, payload)
         record.results.append(
             {
-                "test_name": "Polarity Check",
+                "test_name": POLARITY_TEST,
                 "loop": 1,
                 # Unlike the other engine fixture checks, this one is a *spec*
                 # test (Appendix A §2.1.3.2 / Appendix B), so it must reach the
                 # CAMSTAR XML. Carrying the report mapping here lets the script
                 # drop its own weaker `:Polarity Check` step, which duplicated
                 # this row with a laxer limit (>= 0 V vs the gate's floor).
-                "report_test": "Polarity Check",
+                "report_test": POLARITY_TEST,
                 "report_quantity": "Voltage",
                 **dict(payload),
             }
@@ -1279,7 +1282,7 @@ class TestRunnerThread(QThread):
             )
             self._emit_log(
                 "error",
-                f"{unit.serial_number}: polarity check failed at"
+                f"{unit.serial_number}: {POLARITY_TEST} failed at"
                 f" {unit.position_label}: read {polarity:g} V - {reason}.",
             )
             record.overall_passed = False
@@ -1661,7 +1664,7 @@ class TestRunnerThread(QThread):
         """
         if cls._has_promptyesno(step):
             return True
-        return str(getattr(step, "report_test", "")).strip() == "LED Indication Test"
+        return str(getattr(step, "report_test", "")).strip() == LED_TEST
 
     def _execute_command(self, cmd: dict) -> float | None:
         name = str(cmd["cmd"]).lower()
@@ -1783,7 +1786,7 @@ class TestRunnerThread(QThread):
                 self._emit_log(
                     "info",
                     f"LED Indication: {'PASS' if unit.led_verdict else 'FAIL'}"
-                    " (answered at pre-test setup)",
+                    " (answered in Batch Setup & LED Check)",
                 )
                 return 1.0 if unit.led_verdict else 0.0
             self._yesno_event.clear()

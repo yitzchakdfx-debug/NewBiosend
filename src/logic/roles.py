@@ -96,6 +96,9 @@ class Capability(str, Enum):
     # Admin only (customer GUI review, decision 7) - in production every UUT
     # needs its report.
     SKIP_REPORTS = "skip_reports"
+    # "Repeat test N times". Not for the Technician (Operator): a production
+    # run tests each UUT once (decided 2026-12-01).
+    REPEAT_TESTS = "repeat_tests"
 
 
 _OPERATOR: frozenset[Capability] = frozenset(
@@ -127,6 +130,8 @@ _MAINTENANCE: frozenset[Capability] = frozenset(
         # Admin's list, so a typo cannot reach the reports.
         Capability.SELECT_LOAD_SERIALS,
         Capability.RUN_ON_SIMULATOR,
+        # Repeating the tests is a bench / diagnostic tool.
+        Capability.REPEAT_TESTS,
     }
 )
 

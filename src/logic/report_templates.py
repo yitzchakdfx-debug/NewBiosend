@@ -29,6 +29,13 @@ import xml.etree.ElementTree as ET
 from typing import Any
 
 from paths import user_data_path
+from logic.test_names import (
+    HIGH_LOAD_TEST,
+    LED_TEST,
+    LOW_LOAD_TEST,
+    POLARITY_TEST,
+    current_test_name,
+)
 
 TEMPLATE_DIR_NAME = "templates"
 XML_TEMPLATE_NAME = "report_template.xml"
@@ -118,7 +125,7 @@ DEFAULT_PDF_TEMPLATE: dict[str, Any] = {
         ["SW SN", "tester_serial"],
         ["SW Version", "software_version"],
         ["Role / Report Detail", "role"],
-        # How many of the report tests (LED, Polarity, Low Load, Burn-In)
+        # How many of the report tests (LED, Polarity, Low Load, High Load)
         # passed: "2 / 4". Adds "(partial run)" when steps were deselected
         # before the run, which leaves no N/A row — the disclosure the older
         # "Tests Executed 17 / 20 (partial)" line made. `steps_executed` is
@@ -157,22 +164,22 @@ DEFAULT_PDF_TEMPLATE: dict[str, Any] = {
     # Admin-editable, per spec §1.1.4.4 Note 2. A test with no entry here still
     # renders its measurements, just without the two static lines.
     "test_sections": {
-        "LED Indication Test": {
+        LED_TEST: {
             "expected": "Green LED ON and Steady",
             "load_mode": "",
         },
-        "Polarity Check": {
+        POLARITY_TEST: {
             "expected": "Positive (+24VDC)",
             "load_mode": "",
         },
         # {nominal} {tol} {min} {max} are filled from the test's actual voltage
         # limits, so a limits change in the editor shows in the report (Req
         # 22/25). With 22.8-25.2 V: "24VDC ±5% (22.8-25.2 V)".
-        "Low Load Stability Test": {
+        LOW_LOAD_TEST: {
             "expected": EXPECTED_FROM_LIMITS,
             "load_mode": "Constant Resistance (CR)",
         },
-        "Burn-In / Continuous Load Test": {
+        HIGH_LOAD_TEST: {
             "expected": EXPECTED_FROM_LIMITS,
             "load_mode": "Constant Resistance (CR)",
         },
@@ -289,7 +296,11 @@ def read_pdf_template() -> dict[str, Any]:
         for name, cfg in sections.items():
             if isinstance(cfg, dict) and str(cfg.get("expected", "")).strip() == "24VDC ±5%":
                 cfg = {**cfg, "expected": EXPECTED_FROM_LIMITS}
-            upgraded[name] = cfg
+            # A template saved before the tests were renamed (1-Dec-2026) is
+            # keyed by the old names; the scripts now report the new ones.
+            name = current_test_name(name)
+            if name not in upgraded:
+                upgraded[name] = cfg
         merged["test_sections"] = upgraded
     # A template saved before 2026-10-28 still lists the step count. Swap that
     # exact default row for the tests-passed one; an admin's own rows are kept.

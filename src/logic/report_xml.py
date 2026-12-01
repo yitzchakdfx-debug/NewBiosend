@@ -6,7 +6,7 @@ each holding typed, optionally time-stamped measurements. The bridge is the
 `report_*` fields a step carries from its `.tst` `Report` / `Quantity` /
 `Measurement` / `TimePoint` directives — see `logic.script_manager`.
 
-Rows without a `report_test` (engine fixture checks such as Input Connection
+Rows without a `report_test` (engine fixture checks such as Voltage Presence
 Check and Slot Activation) are intentionally absent from this report; they
 verify the test station, not the UUT.
 """
@@ -29,6 +29,7 @@ from logic.report_templates import (
     substitute,
     validate_xml_template,
 )
+from logic.test_names import LED_TEST, POLARITY_TEST
 from version import __version__
 from datetime import datetime
 
@@ -42,8 +43,8 @@ CANONICAL_UOM: dict[str, str] = {
     "Resistance": "ohm",
 }
 
-_LED_TEST = "LED Indication Test"
-_POLARITY_TEST = "Polarity Check"
+_LED_TEST = LED_TEST
+_POLARITY_TEST = POLARITY_TEST
 
 #: Emission order of quantities inside a measurement block, matching the
 #: customer's template.
@@ -61,11 +62,11 @@ def group_by_report_test(
     """Group rows by their `Report <name>`, in the order Appendix A numbers them.
 
     Shared by the CAMSTAR XML and the PDF so the two can never disagree about
-    test order. Rows with no `report_test` (station fixtures such as Input
-    Connection Check) are left out — the report lists UUT tests only.
+    test order. Rows with no `report_test` (station fixtures such as Voltage
+    Presence Check) are left out — the report lists UUT tests only.
 
     Ordering is pinned to the spec rather than taken from the order rows were
-    recorded. Row order is not a reliable proxy: the Polarity Check row is
+    recorded. Row order is not a reliable proxy: the Polarity Test row is
     appended by an engine gate in `TestRunnerThread`, not by a script step, so
     its position depends on where that gate happens to fire. It currently fires
     after the LED step and so lands correctly, but the fallback path taken when
@@ -94,7 +95,7 @@ def group_by_report_test(
     # `or DEFAULT_PDF_TEMPLATE[...]` matches `report_generator._column_pairs`:
     # `validate_pdf_template` accepts an empty or absent `test_sections`, and
     # without the fallback every test would sort to key 0 and the report would
-    # silently revert to row-insertion order -- printing Burn-In as "Test 1".
+    # silently revert to row-insertion order -- printing High Load as "Test 1".
     sections = read_pdf_template().get("test_sections") or DEFAULT_PDF_TEMPLATE[
         "test_sections"
     ]

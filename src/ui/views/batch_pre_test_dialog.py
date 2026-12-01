@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from config import UUT_TYPES
+from logic.uut_types import uut_types
 from logic.load_serials import is_default_serial, load_serials
 from logic.models import BatchUnit
 
@@ -180,7 +180,12 @@ class BatchPreTestDialog(QDialog):
         from PySide6.QtWidgets import QComboBox
 
         self._combo_uut = QComboBox()
-        self._combo_uut.addItems(UUT_TYPES)
+        types = uut_types()
+        # The active version's type is offered even if it was removed from the
+        # list since, so the run keeps the type the version was made for.
+        if default_uut_type.strip() and default_uut_type.strip() not in types:
+            types.append(default_uut_type.strip())
+        self._combo_uut.addItems(types)
         if default_uut_type:
             self._combo_uut.setCurrentText(default_uut_type.strip())
         form.addRow("UUT Type", self._combo_uut)

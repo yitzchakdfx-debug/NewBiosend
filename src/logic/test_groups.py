@@ -2,7 +2,7 @@
 
 The test list used to show every script step — Setup, one row per measured
 quantity, Cleanup — 20 rows for the four tests spec Rev.1.1 defines (Appendix A,
-Tests 1-4). The engine-run Polarity Check did not appear at all, and a role
+Tests 1-4). The engine-run Polarity Test did not appear at all, and a role
 allowed to untick steps could drop a test's Setup and run its measurements with
 the load never switched on.
 
@@ -14,10 +14,10 @@ declares:
 * `Always` steps (teardown) belong to no group — they always run;
 * a visible step without `Report` (older scripts) is a group of its own.
 
-The Polarity Check is not a script step but an engine gate, so it gets a
+The Polarity Test is not a script step but an engine gate, so it gets a
 synthetic group placed right after the LED test, where the engine runs it.
 
-Selecting or deselecting works on whole groups only. Burn-In's t1/t2/t3 cannot
+Selecting or deselecting works on whole groups only. High Load's t1/t2/t3 cannot
 be dropped individually: its waits are cumulative, so skipping a point would
 shorten the burn-in and mislabel every later time point on the report.
 """
@@ -28,8 +28,9 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterable
 
 from logic.models import TestStep
+from logic.test_names import POLARITY_TEST
 
-POLARITY_TEST_NAME = "Polarity Check"
+POLARITY_TEST_NAME = POLARITY_TEST
 
 
 @dataclass
@@ -118,7 +119,7 @@ def build_test_groups(
     expected_text: Callable[[str], str] = lambda name: "",
     polarity_settle_s: float = 3.0,
 ) -> list[TestGroup]:
-    """Group `steps` into spec tests, in script order, plus the Polarity Check.
+    """Group `steps` into spec tests, in script order, plus the Polarity Test.
 
     `is_led_step` is the engine's LED detector (it places the Polarity group);
     `expected_text(test_name)` supplies the "Expected Value" line from the PDF

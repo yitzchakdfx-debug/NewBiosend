@@ -27,10 +27,12 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -45,11 +47,13 @@ from drivers.factory import (
     LOAD_RESOURCE_KEY,
     LOAD_SERIAL_LIST_KEY,
     RESULTS_DIR_KEY,
+    UUT_TYPES_KEY,
     XML_DIR_KEY,
     load_serial_key,
 )
 from logic import load_serials as load_serial_config
 from logic import report_paths
+from logic import uut_types as uut_type_config
 from logic.database_manager import DatabaseManager
 from logic.roles import Capability, can
 from ui.views.mes_dialogs import MesAccessProbe
@@ -74,11 +78,26 @@ _BACKEND_CHOICES: tuple[tuple[str, str], ...] = (
 )
 
 
-def _hline() -> QFrame:
-    line = QFrame()
-    line.setFrameShape(QFrame.Shape.HLine)
-    line.setFrameShadow(QFrame.Shadow.Sunken)
-    return line
+def _section(root: QVBoxLayout, title: str) -> QVBoxLayout:
+    """A titled box for one part of the window; returns its layout.
+
+    The window used bold labels and lines between the parts; a box per part is
+    easier to scan (tidied 2026-12-01, the texts are unchanged).
+    """
+    box = QGroupBox(title)
+    layout = QVBoxLayout(box)
+    layout.setContentsMargins(10, 8, 10, 8)
+    layout.setSpacing(6)
+    root.addWidget(box)
+    return layout
+
+
+def _note(label: QLabel) -> QLabel:
+    """A help text: wrapped, smaller and grey, so the controls stand out."""
+    label.setWordWrap(True)
+    label.setObjectName("conn_note")
+    label.setStyleSheet("color: gray; font-size: 9pt;")
+    return label
 
 
 class ConnectionsDialog(QDialog):
@@ -128,6 +147,8 @@ class ConnectionsDialog(QDialog):
             self._build_station_sections(root, stored_settings)
 
         self._build_load_modules(root, stored_settings)
+        if self._can_station:
+            self._build_uut_types(root, stored_settings)
         root.addStretch(1)
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
@@ -154,7 +175,7 @@ class ConnectionsDialog(QDialog):
         # accepts one TCP connection, and the exit `loadoff` safety path builds a driver of its own. A mid-session
         # change would let that path command a simulator and report "load off"
         # while a real load stayed energized with a UUT attached.
-        root.addWidget(QLabel("<b>Hardware</b>"))
+        hw = _section(root, "Hardware")
         backend_form = QFormLayout()
         backend_form.setContentsMargins(0, 4, 0, 4)
         backend_form.setHorizontalSpacing(12)
@@ -212,7 +233,7 @@ class ConnectionsDialog(QDialog):
         check_row.addWidget(self._load_status, 1)
         load_layout.addLayout(check_row)
         backend_form.addRow("Electronic load address", load_box)
-        root.addLayout(backend_form)
+        hw.addLayout(backend_form)
         self._ping = PingProbe(self)
         self._ping.result.connect(self._on_load_checked)
         self._load_checking = False
@@ -227,15 +248,13 @@ class ConnectionsDialog(QDialog):
             "Backend changes take effect after the application restarts. "
             "Leave a field empty to restore the default .env value shown in gray."
         )
-        note.setWordWrap(True)
-        root.addWidget(note)
-        root.addWidget(_hline())
+        hw.addWidget(_note(note))
 
         # Applied to the next report (no restart). A network share works; a UNC
         # path is preferred, as a mapped drive letter may not exist for every
         # session. If the folder is unreachable when a report is written, the
         # report is saved locally and the operator is told (ReportGenerator).
-        root.addWidget(QLabel("<b>Reports</b>"))
+        reports = _section(root, "Reports")
         reports_form = QFormLayout()
         reports_form.setContentsMargins(0, 4, 0, 4)
         reports_form.setHorizontalSpacing(12)
@@ -275,7 +294,7 @@ class ConnectionsDialog(QDialog):
         xml_layout.addWidget(self._folder_row(self._edit_xml, self._btn_check_xml))
         xml_layout.addWidget(self._xml_status)
         reports_form.addRow("MES folder (XML transfer)", xml_box)
-        root.addLayout(reports_form)
+        reports.addLayout(reports_form)
         self._mes_probe = MesAccessProbe(self)
         self._mes_probe.result.connect(self._on_xml_checked)
         self._xml_checking = False
@@ -286,9 +305,7 @@ class ConnectionsDialog(QDialog):
             "transferred to the MES folder. If the MES folder is unavailable, XML "
             "reports remain in the local Pending folder until transfer succeeds."
         )
-        reports_note.setWordWrap(True)
-        root.addWidget(reports_note)
-        root.addWidget(_hline())
+        reports.addWidget(_note(reports_note))
 
     # --- Load module serial numbers -------------------------------------------
 
@@ -297,7 +314,7 @@ class ConnectionsDialog(QDialog):
         # S/N is chosen here from a list the Admin keeps (typed once from the
         # module labels). Choosing only from the list keeps typos out of the
         # reports (PDF header and XML ChannelID); applies to the next run.
-        root.addWidget(QLabel("<b>Load modules (3316G)</b>"))
+        modules = _section(root, "Load modules (3316G)")
         self._serial_list: list[str] = load_serial_config.serial_list(stored_settings)
         self._initial_list: list[str] = list(self._serial_list)
         #: The list row is written on the first save even if unchanged, so the
@@ -317,16 +334,16 @@ class ConnectionsDialog(QDialog):
             self._initial_serials[slot] = initial
             serials_form.addRow(f"CH{slot} S/N", combo)
             self._fill_combo(slot, initial)
-        root.addLayout(serials_form)
+        modules.addLayout(serials_form)
 
         if self._can_manage_serials:
-            root.addWidget(QLabel("Serial number list"))
+            modules.addWidget(QLabel("Serial number list"))
             self._list_widget = QListWidget()
             self._list_widget.setObjectName("conn_serial_list")
             self._list_widget.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-            self._list_widget.setMaximumHeight(110)
+            self._list_widget.setMaximumHeight(80)
             self._list_widget.addItems(self._serial_list)
-            root.addWidget(self._list_widget)
+            modules.addWidget(self._list_widget)
 
             row = QHBoxLayout()
             self._edit_new_serial = QLineEdit()
@@ -346,7 +363,7 @@ class ConnectionsDialog(QDialog):
             btn_delete.setAutoDefault(False)
             btn_delete.clicked.connect(self._delete_serial)
             row.addWidget(btn_delete)
-            root.addLayout(row)
+            modules.addLayout(row)
             note_text = (
                 "Choose each 3316G module's serial number as shown on its label. It "
                 "will appear in the report for the UUT tested on the corresponding "
@@ -361,8 +378,115 @@ class ConnectionsDialog(QDialog):
                 "Changes take effect on the next test run."
             )
         serials_note = QLabel(note_text)
-        serials_note.setWordWrap(True)
-        root.addWidget(serials_note)
+        modules.addWidget(_note(serials_note))
+        # The same S/N on two channels is refused on Save, but a similar one
+        # (a typo, two digits swapped) is not - asked to be stated (2026-12-01).
+        similar = QLabel(
+            "Note: the same serial number cannot be chosen for two channels, but a "
+            "similar one can (for example two digits swapped). Compare each S/N with "
+            "the label on its module before saving."
+        )
+        similar.setObjectName("conn_serial_warning")
+        similar.setWordWrap(True)
+        similar.setStyleSheet("color: #b45309; font-size: 9pt;")
+        modules.addWidget(similar)
+
+    # --- Admin: UUT types (product models) --------------------------------------
+
+    def _build_uut_types(self, root: QVBoxLayout, stored_settings: dict[str, str]) -> None:
+        """The product models offered in Batch Setup and Import .tst (2026-12-01).
+
+        The `.env` types stay fixed; an Admin adds more here. Stored on Save.
+        """
+        types = _section(root, "UUT types")
+        self._uut_added: list[str] = uut_type_config.added_uut_types(stored_settings)
+        self._initial_uut_added: list[str] = list(self._uut_added)
+        self._uut_list = QListWidget()
+        self._uut_list.setObjectName("conn_uut_list")
+        self._uut_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self._uut_list.setMaximumHeight(80)
+        types.addWidget(self._uut_list)
+        row = QHBoxLayout()
+        self._edit_new_uut = QLineEdit()
+        self._edit_new_uut.setObjectName("conn_uut_new")
+        self._edit_new_uut.setPlaceholderText("New UUT type, e.g. EM-5406-01")
+        self._edit_new_uut.setMaxLength(uut_type_config.MAX_UUT_TYPE_LEN)
+        # Enter adds the type instead of saving and closing the dialog.
+        self._edit_new_uut.installEventFilter(self)
+        row.addWidget(self._edit_new_uut, 1)
+        btn_add = QPushButton("Add type")
+        btn_add.setObjectName("conn_uut_add")
+        btn_add.setAutoDefault(False)
+        btn_add.clicked.connect(self._add_uut_type)
+        row.addWidget(btn_add)
+        btn_delete = QPushButton("Delete type")
+        btn_delete.setObjectName("conn_uut_delete")
+        btn_delete.setAutoDefault(False)
+        btn_delete.clicked.connect(self._delete_uut_type)
+        row.addWidget(btn_delete)
+        types.addLayout(row)
+        types.addWidget(_note(QLabel(
+            "Product models offered in Batch Setup and in Import .tst. Types marked "
+            "(.env) come from the .env file and cannot be deleted here; a type used "
+            "by a test version cannot be deleted. Changes take effect after Save."
+        )))
+        self._refresh_uut_list()
+
+    def _refresh_uut_list(self) -> None:
+        self._uut_list.clear()
+        for name in uut_type_config.env_uut_types():
+            item = QListWidgetItem(f"{name}   (.env)")
+            item.setData(Qt.ItemDataRole.UserRole, "")  # not deletable here
+            self._uut_list.addItem(item)
+        for name in self._uut_added:
+            item = QListWidgetItem(name)
+            item.setData(Qt.ItemDataRole.UserRole, name)
+            self._uut_list.addItem(item)
+
+    def _add_uut_type(self) -> None:
+        text = self._edit_new_uut.text().strip()
+        existing = uut_type_config.env_uut_types() + self._uut_added
+        problem = uut_type_config.uut_type_problem(text, existing)
+        if problem:
+            QMessageBox.information(self, "UUT types", problem)
+            return
+        self._uut_added.append(text)
+        self._edit_new_uut.clear()
+        self._refresh_uut_list()
+
+    def _delete_uut_type(self) -> None:
+        item = self._uut_list.currentItem()
+        if item is None:
+            QMessageBox.information(self, "UUT types", "Select a UUT type in the list first.")
+            return
+        name = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        if not name:
+            QMessageBox.information(
+                self, "UUT types",
+                "This type comes from the .env file (UUT_TYPES) and cannot be deleted here.",
+            )
+            return
+        used = [
+            f"{r['test_name']} {r['version_name']}"
+            for r in self._db.list_test_versions()
+            if str(r.get("uut_type", "")).strip().casefold() == name.casefold()
+        ]
+        if used:
+            QMessageBox.information(
+                self, "UUT types",
+                f"{name} is used by the test version(s): {', '.join(used)}.\n\n"
+                "It is kept for traceability.",
+            )
+            return
+        choice = QMessageBox.question(
+            self, "UUT types", f"Delete {name} from the list?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if choice != QMessageBox.StandardButton.Yes:
+            return
+        self._uut_added.remove(name)
+        self._refresh_uut_list()
 
     def _fill_combo(self, slot: int, selected: str) -> None:
         """Refill channel `slot`'s choices from the list, keeping `selected`."""
@@ -383,13 +507,15 @@ class ConnectionsDialog(QDialog):
         self._list_widget.addItems(self._serial_list)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt API)
-        if (
-            obj is getattr(self, "_edit_new_serial", None)
-            and event.type() == QEvent.Type.KeyPress
-            and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+        if event.type() == QEvent.Type.KeyPress and event.key() in (
+            Qt.Key.Key_Return, Qt.Key.Key_Enter
         ):
-            self._add_serial()
-            return True
+            if obj is getattr(self, "_edit_new_serial", None):
+                self._add_serial()
+                return True
+            if obj is getattr(self, "_edit_new_uut", None):
+                self._add_uut_type()
+                return True
         return super().eventFilter(obj, event)
 
     def _add_serial(self) -> None:
@@ -645,6 +771,15 @@ class ConnectionsDialog(QDialog):
             )
             return  # keep the dialog open
 
+        if self._can_station and self._edit_new_uut.text().strip():
+            QMessageBox.information(
+                self,
+                "UUT types",
+                "A new UUT type is typed but not added. "
+                'Click "Add type", or clear the field.',
+            )
+            return  # keep the dialog open
+
         chosen = {slot: str(c.currentData() or "") for slot, c in self._serial_combos.items()}
         used: dict[str, int] = {}
         for slot, serial in chosen.items():
@@ -714,6 +849,16 @@ class ConnectionsDialog(QDialog):
             )
             if parts:
                 changed.append(f"S/N list {' '.join(parts)}")
+
+        if self._can_station and self._uut_added != self._initial_uut_added:
+            added = [t for t in self._uut_added if t not in self._initial_uut_added]
+            removed = [t for t in self._initial_uut_added if t not in self._uut_added]
+            self._db.upsert_instrument_connection(
+                UUT_TYPES_KEY, uut_type_config.encode_uut_types(self._uut_added), self._username
+            )
+            changed.append(
+                "UUT types " + " ".join([f"+{t}" for t in added] + [f"-{t}" for t in removed])
+            )
 
         for slot, serial in chosen.items():
             _write(

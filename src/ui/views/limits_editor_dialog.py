@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 from logic.database_manager import DatabaseManager
 from logic.models import ScriptDocument, TestStep
 from logic.script_manager import ScriptManager
-from logic.test_engine import _POLARITY_SETTLE_MS, TestRunnerThread
+from logic.test_engine import TestRunnerThread
 from logic.test_groups import POLARITY_TEST_NAME
 
 
@@ -264,7 +264,7 @@ def retitle(step: TestStep, minutes: float) -> None:
     """Make the time written in a step's name and group match its time point.
 
     Script names carry the time ("Voltage Measurement [V] - 300W - 30min",
-    group "Burn-In 300W - 30 Minutes"); left alone they would contradict the
+    group "High Load 300W - 30 Minutes"); left alone they would contradict the
     edited time on the screen and in the report.
     """
     step.name = _NAME_TIME.sub(f"{minutes:g}min", step.name)
@@ -391,7 +391,7 @@ class LimitsEditorDialog(QDialog):
     """Table editor for step parameters in the loaded test.
 
     One row per step, grouped under the report test it belongs to (the four
-    spec tests for biosense_test), with the engine-run Polarity Check shown as
+    spec tests for biosense_test), with the engine-run Polarity Test shown as
     a fixed row after the LED test. Steps with nothing to edit -- the Current /
     Power / Resistance reads, which only document a value, and the cleanup --
     are hidden until "Show all steps" is ticked; they are still written back
@@ -650,7 +650,9 @@ class LimitsEditorDialog(QDialog):
     def _display_name(self, step: TestStep) -> str:
         """Short name for a measurement step: "t2 (15 min) - Voltage"."""
         if TestRunnerThread.is_led_step(step):
-            return f"{step.name} - expected result: Yes"
+            # The LED's answer is its state, ON / OFF, as on the screen and in
+            # the reports (2026-12-01; it read "Yes").
+            return f"{step.name} - expected result: ON"
         quantity = (step.report_quantity or "").strip()
         if not quantity or not (step.report_test or "").strip():
             return step.name
@@ -823,13 +825,11 @@ class LimitsEditorDialog(QDialog):
         self._table.setItem(row, COL_CRIT, crit_item)
 
     def _fill_polarity_row(self, row: int) -> None:
-        settle_s = _POLARITY_SETTLE_MS / 1000.0
         cells = {
             COL_STEP: NA,
-            COL_TEST: (
-                f"{POLARITY_TEST_NAME} - mandatory, expected result: Positive "
-                f"(load OFF, {settle_s:g} s)"
-            ),
+            # "(load OFF, 3 s)" was removed at the user's request (2026-12-01);
+            # the engine still switches the load off and waits before reading.
+            COL_TEST: f"{POLARITY_TEST_NAME} - mandatory, expected result: Positive",
         }
         for column in range(len(_HEADERS)):
             item = _locked(cells.get(column, NA if column != COL_CRIT else ""))
@@ -873,7 +873,7 @@ class LimitsEditorDialog(QDialog):
         self._btn_remove_point.setEnabled(timed and count > 1)
         hint = (
             f"For: {test}" if timed
-            else "Select a row of a load test (Low Load or Burn-In) first."
+            else "Select a row of a load test (Low Load or High Load) first."
         )
         self._btn_remove_point.setToolTip(hint)
         if timed and count >= MAX_TIME_POINTS:
@@ -974,12 +974,12 @@ class LimitsEditorDialog(QDialog):
         here used to leave the old caption in place and ship a report claiming a
         measurement was taken at a time it was not.
 
-        Delays are cumulative *within a test* -- Burn-In waits 5 min, then 10
+        Delays are cumulative *within a test* -- High Load waits 5 min, then 10
         more, then 15 more, to land on t=5/15/30 -- so a step's time point is the
         running total of the delays since its own test began. The accumulator
         therefore resets on each new `Report` test: the spec's time points are
         measured from the start of that test, so the Low Load test's 1 minute
-        must not push Burn-In's first point to t=6.
+        must not push High Load's first point to t=6.
 
         Only steps that already declare a `TimePoint` are touched: the directive
         is what marks a step as a reported measurement point, and inventing one

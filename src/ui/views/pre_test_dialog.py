@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from config import UUT_TYPES
+from logic.uut_types import uut_types
 
 
 class PreTestDialog(QDialog):
@@ -31,7 +31,7 @@ class PreTestDialog(QDialog):
         form = QFormLayout()
 
         self._combo_uut = QComboBox()
-        self._combo_uut.addItems(UUT_TYPES)
+        self._combo_uut.addItems(uut_types())
         if default_uut_type:
             self._combo_uut.setCurrentText(default_uut_type.strip())
         form.addRow("UUT Type", self._combo_uut)

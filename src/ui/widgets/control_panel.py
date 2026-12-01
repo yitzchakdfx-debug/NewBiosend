@@ -44,9 +44,9 @@ _SHORT_NAME_RULES: tuple[tuple[str, str], ...] = (
     (r"^Power Measurement[^-]*", "P"),
     (r"^Resistance Measurement[^-]*", "R"),
     (r"^LED Indication Test$", "LED"),
-    (r"^Polarity Check$", "Polarity"),
-    (r"^Input Connection Check$", "Input 24V"),
-    (r"^(?:Low Load|Burn-In) (\d+W) Setup$", r"Setup \1"),
+    (r"^Polarity (?:Test|Check)$", "Polarity"),
+    (r"^(?:Voltage Presence|Input Connection) Check$", "Voltage Presence"),
+    (r"^(?:Low Load|High Load|Burn-In) (\d+W) Setup$", r"Setup \1"),
     (r"\s*-\s*", " "),
     (r"(\d+)\s*min\b", r"\1m"),
 )
@@ -354,8 +354,8 @@ class ControlPanelWidget(QWidget):
         self.chk_loops.setObjectName("chk_loops")
         loops_tip = (
             "Runs the selected tests this many times on each UUT.\n"
-            "Unchecked: the tests run once. The input check and the Polarity "
-            "Check always run once."
+            "Unchecked: the tests run once. The Voltage Presence Check and the "
+            "Polarity Test always run once."
         )
         self.chk_loops.setToolTip(loops_tip)
         self.spin_loops = QSpinBox()
@@ -413,7 +413,7 @@ class ControlPanelWidget(QWidget):
 
         Returns the rows keyed by slot so each runner thread can be wired to its
         own unit's row. `duration_lookup(step_name)` gives a step's total wait;
-        `label_lookup(step_name)` the name to show ("Burn-In t2"), or None.
+        `label_lookup(step_name)` the name to show ("High Load t2"), or None.
         """
         while self._unit_rows_layout.count():
             item = self._unit_rows_layout.takeAt(0)

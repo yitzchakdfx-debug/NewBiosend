@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from config import UUT_TYPES
+from logic.uut_types import uut_types
 from logic.database_manager import DatabaseManager
 from logic.script_manager import ScriptManager
 from ui.views.script_editor import ScriptEditorDialog, confirm_script
@@ -60,7 +60,7 @@ class ImportTestMetaDialog(QDialog):
         self._edit_name = QLineEdit(suggested_test_name)
         form.addRow("Test Name", self._edit_name)
         self._combo_uut = QComboBox()
-        self._combo_uut.addItems(UUT_TYPES)
+        self._combo_uut.addItems(uut_types())
         form.addRow("UUT Type", self._combo_uut)
         root.addLayout(form)
         buttons = QDialogButtonBox(
@@ -123,9 +123,8 @@ class VersionManagerDialog(QDialog):
         self._btn_import = QPushButton("Import .tst")
         self._btn_import.clicked.connect(self._import_tst)
         row.addWidget(self._btn_import)
-        self.btn_update_from_tst = QPushButton("Update from .tst")
-        self.btn_update_from_tst.clicked.connect(self._update_from_tst)
-        row.addWidget(self.btn_update_from_tst)
+        # "Update from .tst" was removed (1-Dec-2026): Import .tst with the
+        # test's name stores a new version of it as well.
         self._btn_view = QPushButton("View")
         self._btn_view.clicked.connect(self._view)
         row.addWidget(self._btn_view)
@@ -143,14 +142,11 @@ class VersionManagerDialog(QDialog):
         self._btn_refresh.clicked.connect(self._populate)
         row.addWidget(self._btn_refresh)
         row.addStretch()
-        root.addLayout(row)
-
-        close_row = QHBoxLayout()
-        close_row.addStretch()
+        # Close sits at the end of the same row (1-Dec-2026).
         close_btn = QPushButton("Close")
         close_btn.clicked.connect(self.accept)
-        close_row.addWidget(close_btn)
-        root.addLayout(close_row)
+        row.addWidget(close_btn)
+        root.addLayout(row)
 
         self._populate()
 
@@ -255,75 +251,6 @@ class VersionManagerDialog(QDialog):
             pass
         self._populate()
         QMessageBox.information(self, "Import", f"Saved as version {ver!r}.")
-
-    def _update_from_tst(self) -> None:
-        cr = self._table.currentRow()
-        if cr < 0:
-            QMessageBox.information(
-                self, "Update from .tst", "Select a test first."
-            )
-            return
-        item0 = self._table.item(cr, 0)
-        item1 = self._table.item(cr, 1)
-        if item0 is None or item1 is None:
-            QMessageBox.information(
-                self, "Update from .tst", "Select a test first."
-            )
-            return
-        test_name = item0.text().strip()
-        uut_type = item1.text().strip()
-        path_str, _ = QFileDialog.getOpenFileName(
-            self,
-            "Select test script",
-            str(self._script_manager.scripts_dir),
-            "Test Scripts (*.tst);;All Files (*)",
-        )
-        if not path_str:
-            return
-        src = Path(path_str)
-        try:
-            raw = src.read_text(encoding="utf-8")
-        except OSError as exc:
-            QMessageBox.critical(self, "Update from .tst", str(exc))
-            return
-        if not confirm_script(self, self._script_manager, raw):
-            return
-        new_ver = self._ask_version_name(test_name, "Enter new version name:")
-        if new_ver is None:
-            return
-        prior_conn = ""
-        prior_id = self._selected_id()
-        if prior_id is not None:
-            prior = self._db.get_test_version(prior_id)
-            if prior is not None:
-                prior_conn = str(prior.get("connection_params", "") or "")
-        try:
-            self.created_version_id = self._db.add_test_version(
-                test_name,
-                uut_type,
-                new_ver,
-                raw,
-                self._user,
-                connection_params=prior_conn,
-            )
-        except Exception as exc:
-            QMessageBox.warning(self, "Update Failed", str(exc))
-            return
-        try:
-            self._db.log_audit_action(
-                "Created new test version",
-                username=self._user,
-                employee_id=self._employee_id,
-                details=f"Updated from external file: {new_ver}",
-            )
-        except Exception:
-            pass
-        self._populate()
-        QMessageBox.information(
-            self,
-            "Update from .tst",
-            f"Stored new version {new_ver!r} for {test_name!r}.",
-        )
 
     def _view(self) -> None:
         vid = self._selected_id()

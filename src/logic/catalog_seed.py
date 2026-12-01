@@ -25,9 +25,9 @@ def seed_catalog_if_empty() -> bool:
         source = resource_path("data", SEED_FILE)
     if not source.is_file():
         return False
-    from config import UUT_TYPES
+    from logic.uut_types import env_uut_types
 
-    uut_type = UUT_TYPES[0] if UUT_TYPES else "EM-5406-00"
+    uut_type = env_uut_types()[0]
     db.add_test_version(
         SEED_TEST_NAME, uut_type, SEED_VERSION, source.read_text(encoding="utf-8"), "system"
     )

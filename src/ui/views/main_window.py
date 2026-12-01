@@ -131,7 +131,9 @@ class MainWindow(QMainWindow):
     def __init__(self, user_info: dict) -> None:
         super().__init__()
         self._user_info = user_info
-        self.setWindowTitle(APP_TITLE)
+        # Like the login window (LOG-001): the title bar names the system and
+        # the page, the same as the page header (EXEC-013), not the product.
+        self.setWindowTitle(MAIN_PAGE_TITLE)
         icon_path = self._ICONS_DIR / "AppIcon.png"
         if icon_path.is_file():
             self.setWindowIcon(QIcon(str(icon_path)))
@@ -348,6 +350,16 @@ class MainWindow(QMainWindow):
         if not self._can(Capability.SKIP_REPORTS):
             panel.chk_save_log.setChecked(True)
             panel.role_locked.add(panel.chk_save_log)
+        # The Technician (Operator) always runs the tests once (decided
+        # 2026-12-01): "Repeat test" is not shown, and `_loop_count` returns 1.
+        if not self._can(Capability.REPEAT_TESTS):
+            panel.chk_loops.setChecked(False)
+            panel.role_locked.add(panel.chk_loops)
+            panel.chk_loops.setEnabled(False)
+            panel.spin_loops.setValue(1)
+            panel.spin_loops.setEnabled(False)
+            panel.chk_loops.setVisible(False)
+            panel.spin_loops.setVisible(False)
             panel.chk_save_log.setEnabled(False)
 
     def open_version_manager(self) -> None:
@@ -979,7 +991,7 @@ class MainWindow(QMainWindow):
                 self._apply_test_item_permissions(item, fixed=bool(group and group.is_polarity))
 
     def _apply_test_item_permissions(self, item: QListWidgetItem, *, fixed: bool = False) -> None:
-        """`fixed` rows (the engine's Polarity Check) are always on: in a
+        """`fixed` rows (the engine's Polarity Test) are always on: in a
         production run that gate is mandatory, so it cannot be unticked."""
         flags = item.flags() | Qt.ItemFlag.ItemIsUserCheckable
         if fixed or not self._can(Capability.SELECT_STEPS):
@@ -1527,7 +1539,7 @@ class MainWindow(QMainWindow):
 
         Lets a unit's progress row show `elapsed/total`. Step names cannot be
         used for this: "... - 300W - 15min" is the report time point, while the
-        step itself waits 10 minutes (Burn-In delays are cumulative).
+        step itself waits 10 minutes (High Load delays are cumulative).
         """
         document = self._active_document
         step = next((s for s in document.steps if s.name == step_name), None) if document else None
@@ -1538,12 +1550,12 @@ class MainWindow(QMainWindow):
     #: Report test names as shown on a unit's progress row.
     _SHORT_TEST_NAMES = {
         "Low Load Stability Test": "Low Load",
-        "Burn-In / Continuous Load Test": "Burn-In",
+        "High Load Burn-In Test": "High Load",
         "LED Indication Test": "LED",
     }
 
     def _step_label(self, step_name: str) -> str | None:
-        """What a unit's progress row shows for a step: "Burn-In t2", "Low Load setup".
+        """What a unit's progress row shows for a step: "High Load t2", "Low Load setup".
 
         A point's V/I/P/R steps share one label, so the row does not flicker
         between them. A step without `Report` (a load setup) takes the next
@@ -1719,6 +1731,15 @@ class MainWindow(QMainWindow):
 
         self.test_thread.start()
 
+    def _loop_count(self) -> int:
+        """How many times the run repeats the tests: 1 unless a role that may
+        repeat (`Capability.REPEAT_TESTS`) ticked "Repeat test". Checked here
+        too, not only by hiding the box, so a Technician run is always once."""
+        panel = self.control_panel
+        if panel.chk_loops.isChecked() and self._can(Capability.REPEAT_TESTS):
+            return panel.spin_loops.value()
+        return 1
+
     def _start_test_run(self, pre_meta: dict) -> None:
         tests_to_run = self._selected_test_names()
 
@@ -1734,11 +1755,7 @@ class MainWindow(QMainWindow):
 
         self.control_panel.set_running_state(True)  # also locks the run options
 
-        loop_count = (
-            self.control_panel.spin_loops.value()
-            if self.control_panel.chk_loops.isChecked()
-            else 1
-        )
+        loop_count = self._loop_count()
         stop_on_fail = self.control_panel.chk_stop_on_fail.isChecked()
 
         batch_units = list(pre_meta["batch_units"])
@@ -2378,7 +2395,7 @@ class MainWindow(QMainWindow):
         """Add a step result; the steps of one measurement point share a row.
 
         Steps carrying a `TimePoint` (the V/I/P/R reads of "Low Load t1",
-        "Burn-In t2", ...) merge into one row per point, the way spec Appendix A
+        "High Load t2", ...) merge into one row per point, the way spec Appendix A
         lays out each point ("t1: Voltage .. Current .. Power .. Resistance").
         Everything else — input check, LED, polarity, older scripts — keeps one
         row per step.

@@ -272,8 +272,10 @@ erDiagram
 HMAC-SHA256 (200k iterations, fixed salt) from `config.LOG_ENCRYPTION_PASSWORD`,
 which is now sourced from the required `.env` key `LOG_ENCRYPTION_PASSWORD`.
 The runner logs `trace`/`test_result` records; `DatabaseManager.log_audit_action`
-mirrors `system` events. The Audit Viewer decrypts a chosen day (or an arbitrary
-`.dat`) on demand. Override `LOG_ENCRYPTION_PASSWORD` in `.env` for any
+mirrors `system` events. Since 2026-12-01 the program has no viewer for these
+files: "Export Selected to TXT" in the Logs window writes the selected audit
+rows followed by the decrypted, verified log of each day they cover (no
+password asked; the station's key is used). Override `LOG_ENCRYPTION_PASSWORD` in `.env` for any
 meaningful confidentiality guarantee.
 
 ### 2.4 Reporting

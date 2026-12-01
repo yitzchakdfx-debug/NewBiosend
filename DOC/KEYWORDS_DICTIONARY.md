@@ -74,9 +74,15 @@ mapping to the same test+index+quantity; non-consecutive `Measurement`
 indices; and a test that mixes numbered and unnumbered measurements.
 
 Steps with no `Report` directive are absent from the XML report. That is
-deliberate for the engine's own fixture checks (Input Connection Check,
-Polarity Check, Slot Activation), which verify the test station rather than
-the UUT.
+deliberate for the engine's own fixture checks (Voltage Presence Check,
+Slot Activation), which verify the test station rather than the UUT. The
+engine's Polarity Test is the exception: it is a spec test, so the engine
+gives its row `report_test = "Polarity Test"` and it reaches the XML.
+
+Old `Report` names in a stored version ("Burn-In / Continuous Load Test",
+"Polarity Check") and old step / group names ("Burn-In 300W ...") are read
+as the current ones (`logic/test_names.py`, 2026-12-01); the stored text is
+not changed.
 
 ## Hardware commands (mock backend)
 
@@ -118,7 +124,7 @@ Any unknown command name raises
 inside the runner; the step is marked FAIL and the trace shows the offending
 command.
 
-Before a version is stored (Version Manager Edit / Import / Update from .tst),
+Before a version is stored (Version Manager Edit / Import),
 `ScriptManager.check_text` parses the script and checks every command against
 `logic.script_manager.KNOWN_COMMANDS` (the Prodigit driver's commands plus the
 engine's `delay`, `log`, `prompt`, `promptyesno`). A parse error blocks the

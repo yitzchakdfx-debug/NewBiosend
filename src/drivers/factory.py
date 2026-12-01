@@ -52,6 +52,10 @@ LAST_TEST_KEY = "__last_test_version__"
 #: chosen from. Admin adds and deletes entries; Maintenance only picks from it.
 LOAD_SERIAL_LIST_KEY = "__load_serial_list__"
 
+#: UUT types an Admin added in Connections (a JSON list), offered next to the
+#: `.env` `UUT_TYPES` (see `logic.uut_types`).
+UUT_TYPES_KEY = "__uut_types__"
+
 
 def load_serial_key(slot: int) -> str:
     """Database key of the Admin-entered S/N of the load module on channel `slot`."""

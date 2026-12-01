@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from logic.models import ScriptDocument, TestStep
+from logic.test_names import current_step_name, current_test_name
 from paths import user_data_path
 
 
@@ -131,7 +132,9 @@ class ScriptManager:
             if stripped.startswith(":"):
                 if current is not None:
                     steps.append(current)
-                name = stripped[1:].strip()
+                # Old test names (a version stored before 1-Dec-2026) read as
+                # the current ones; the stored text itself is not changed.
+                name = current_step_name(stripped[1:].strip())
                 if not name:
                     raise ScriptParseError(line_no, raw, "test name cannot be empty")
                 current = TestStep(name=name)
@@ -370,7 +373,7 @@ class ScriptManager:
         if head == "group":
             if len(tokens) < 2:
                 raise ScriptParseError(line_no, raw, "'Group' requires a group name")
-            step.group = " ".join(tokens[1:])
+            step.group = current_step_name(" ".join(tokens[1:]))
             return
 
         if head == "always":
@@ -384,7 +387,7 @@ class ScriptManager:
                 raise ScriptParseError(
                     line_no, raw, "'Report' requires the XML <TestName> it feeds"
                 )
-            step.report_test = " ".join(tokens[1:])
+            step.report_test = current_test_name(" ".join(tokens[1:]))
             return
 
         if head == "quantity":

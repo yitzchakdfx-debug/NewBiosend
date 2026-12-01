@@ -81,7 +81,7 @@ src/
       sequence_editor_dialog.py # Reorder/add/remove steps, save version
       script_editor.py     # Raw .tst text editor
       version_manager_dialog.py # Admin: import/view/edit/delete versions
-      audit_viewer_dialog.py    # Admin: DB audit rows + decrypt .dat logs
+      audit_viewer_dialog.py    # Admin: DB audit rows; TXT export adds the daily .dat log
       user_management_dialog.py # Admin: CRUD users/roles
       test_result_dialog.py     # Big PASS/FAIL banner at end of run
       connection_settings_form.py # PORT|BAUD|PARITY|STOP_BITS editor
@@ -365,9 +365,9 @@ debugging rounds. A second copy of the app is prevented by
 
 ## Product name and branding (2026-11-17)
 
-The program carries no DFX name: window title, login screen ("EM-5406 Power
-Supply Load Tester" above "Login"), message boxes and the trace-log export all
-use `version.APP_TITLE`. The toolbar shows only the customer's logo. The app
+The program carries no DFX name. (2026-11-17: window title, login screen,
+message boxes and the trace-log export used `version.APP_TITLE`; the titles
+are now "Power Supply ATE - ..." - see the GUI review round 2 section.) The toolbar shows only the customer's logo. The app
 icon is a neutral badge (`AppIcon.png/.ico`). Help > About (`AboutDialog`) shows
 the supplier's logo, then the former app badge, smaller. "Product" in the UI is
 now "Select Test" (ribbon, File menu, the selection dialog "Test Selection",
@@ -1126,6 +1126,24 @@ the GUI**, with the GUI monitoring it.
 - **Unhandled exceptions** in the GUI go to `data/logs/errors.log`
   (`main._install_error_log`), since the windowed EXE has no console.
 
+## Connections: UUT types, tidier layout, similar-S/N note (2026-12-01)
+
+- **UUT types.** The product models offered in Batch Setup and Import .tst were
+  only `.env` `UUT_TYPES`. `logic/uut_types.py`: `uut_types()` = the `.env` types
+  (fixed, cannot be deleted in the program) + types an Admin added in
+  Connections > "UUT types" (JSON list under `UUT_TYPES_KEY` =
+  `__uut_types__`). A type: letters/digits then space . _ - (it names the report
+  folder), max 40, no duplicate (any case). An added type used by a test version
+  cannot be deleted (traceability). Saved with Save and audited
+  ("UUT types +X -Y"). Batch Setup also offers the active version's type if it
+  is no longer in the list. Admin only (`EDIT_CONNECTIONS`).
+- **Layout.** Each part is a titled box (Hardware, Reports, Load modules (3316G),
+  UUT types) instead of bold labels and lines; the help texts (customer wording,
+  CON-001/004/005, unchanged) are smaller and grey; the S/N list is shorter.
+- **Similar S/N note** (asked by the user): the same S/N on two channels is
+  refused on Save, but a similar one (two digits swapped) is not - an orange
+  note under Load modules says so, for Admin and Maintenance.
+
 ## Connections dialog checks (customer GUI review, 2026-11-30)
 
 The customer asked for visible, objective verification on the Connections page
@@ -1160,11 +1178,15 @@ section).
 
 - **Names.** Login window title and heading "Power Supply ATE - Login"
   (`version.LOGIN_TITLE`); main screen page heading "Power Supply ATE - Test
-  Execution" (`MAIN_PAGE_TITLE`). `APP_TITLE` (product name) is unchanged in the
-  main window title, About and messages.
-- **Logs window.** Timestamps shown as `2026-11-04 13:07:04 +02:00`
-  (`audit_viewer_dialog.display_timestamp`; stored values unchanged - local time,
-  the offset Windows applied on that date); first column "Record ID"; search
+  Execution" (`MAIN_PAGE_TITLE`). Since 2026-12-01 the main window's title bar
+  shows `MAIN_PAGE_TITLE` too (like the login window, LOG-001), and the start-up
+  message boxes use `SYSTEM_NAME` ("Power Supply ATE"). `APP_TITLE` (product
+  name, "EM-5406 Power Supply Load Tester") stays in About and the trace-log
+  export.
+- **Logs window.** Timestamps shown as `2026-11-04 13:07:04`
+  (`audit_viewer_dialog.display_timestamp`; stored values unchanged - local time).
+  Until 2026-12-01 the time-zone offset followed (`+02:00`, as LOGS-001's example);
+  the user had it removed - every time in the program is station local time; first column "Record ID"; search
   hint names the columns; "View Selected Details" opens its own window (it used
   to overwrite the hardware trace); "Decrypt && View" (a single `&` is a Qt
   mnemonic and showed as a double space). Hardware logs are opened only through
@@ -1174,6 +1196,14 @@ section).
   heads the text and problems pop a warning; every open is audited ("Hardware
   log opened", user, hash, counts). Deleted whole lines are not detectable (no
   hash chain) - noted as a limit.
+  **2026-12-01 (decided with the user):** the whole "Daily Hardware Trace" part
+  is removed from the window (LOGS-004 / LOGS-006 applied to it, so they are
+  now moot). "Export Selected to TXT" asks no password (the window is Admin
+  only) and writes the selected rows, then for each day they cover the daily
+  log decrypted with the station key and checked by `verify_file` (header with
+  file, size, SHA-256, "Records: N of M verified" and any problems). Each export
+  is audited ("Audit log exported": rows, days, file). The daily `.dat` logs are
+  still written. Note: the exported TXT is plain text.
 - **Test Version Selection** (was "Test Selection"): columns Test Name, UUT Type,
   Version, **Status** (Active = the version loaded now), **Created On**
   (`YYYY-MM-DD HH:MM:SS`; versions are never edited in place), **Created By**;
@@ -1232,7 +1262,10 @@ section).
     no XML); only a role with `Capability.SKIP_REPORTS` (Admin) may untick it -
     for everyone else it is ticked and locked, also enforced where the reports
     are written (decision 7). "Loops" -> **"Repeat test" N "times"** with a tooltip (unticked = once;
-    input check and Polarity once). **Stop on fail is hidden** (EXEC-010,
+    Voltage Presence Check and Polarity Test once). Since 2026-12-01 only a role
+    with `Capability.REPEAT_TESTS` (Admin, Maintenance) sees it: for the
+    Technician (Operator) it is hidden and `MainWindow._loop_count()` returns 1,
+    so a production run tests each UUT once. **Stop on fail is hidden** (EXEC-010,
     decided 2026-11-30): a production run always stops a UUT at its first
     failure (per UUT, other channels continue; spec §1.1.4.5) and Run step never
     read the box, so nobody could change anything with it. It stays in the
@@ -1256,6 +1289,35 @@ section).
   load S/N = warning only; 5 P = V x I on the screen only (reports keep the load's reading); 6 test-list ticking Admin only;
   7 "Save reports" locked on for non-Admin.
 
+## Test names (customer GUI review, 2026-12-01)
+
+The customer asked for one wording on every screen and in every report,
+including the MES XML `<TestName>` (decided with the user on 1-Dec-2026):
+
+| Before | Now |
+|---|---|
+| Input Connection Check | Voltage Presence Check |
+| Polarity Check | Polarity Test |
+| Burn-In / Continuous Load Test | High Load Burn-In Test (EXEC-011) |
+| step / group "Burn-In 300W ..." | "High Load 300W ..." |
+| progress row "Burn-In t2", "Input 24V" | "High Load t2", "Voltage Presence" |
+
+- The names live once in `src/logic/test_names.py` (engine checks, XML,
+  PDF template defaults, test list). The test list keeps the EXEC-011 titles
+  ("Polarity - Positive Test", "High Load Burn-In Test - CR Mode").
+- A test version stored before the rename is **not rewritten** (it stays as
+  it was run). `ScriptManager.parse_text` reads old `Report` names and old
+  step / group names as the new ones, so an existing station shows and
+  reports the new names at once; saving from the Limits screen stores them.
+- A PDF template saved on a station with the old `test_sections` keys is
+  read with the new keys (`read_pdf_template`), keeping the admin's text and
+  order. `HIDDEN_LIMIT_TESTS` keeps "Polarity Check" for results stored
+  before the rename.
+- MES: `<TestName>` changes for two tests ("Polarity Test", "High Load
+  Burn-In Test"). The structure and the XSD are unchanged (TestName is free
+  text); the RC5 MES package (examples, summary) says so. XML files written
+  before RC5 keep the old names.
+
 ## .env keys
 
 ```
@@ -1267,7 +1329,7 @@ DEFAULT_ADMIN_EMPLOYEE_ID
 APP_VERSION               # shown in window title
 TESTER_SERIAL_NUMBER      # printed on reports
 SHOW_SEARCH_BAR           # true/false
-UUT_TYPES                 # comma-separated list for PreTest combo (EM-5406-00)
+UUT_TYPES                 # comma-separated product models (EM-5406-00,EM-5406-00F); fixed in the program, an Admin adds more in Connections (logic/uut_types.py)
 XML_EXPORT_DIR            # folder collecting every XML report (empty = data/results/XML)
 TEST_LOAD_MODEL           # <TestLoad><Model> in the CAMSTAR XML (3316G)
 INPUT_CONNECTED_TARGET_V  # 24 V presence check target

@@ -41,6 +41,7 @@ from logic.report_xml import (
 )
 from logic import report_paths
 from logic.roles import Capability, can, role_label
+from logic.test_names import POLARITY_TEST
 
 class ReportsForbiddenError(PermissionError):
     """Raised when a role that may not produce reports asks for one."""
@@ -343,10 +344,11 @@ def _column_pairs(template: dict[str, Any], key: str) -> list[tuple[str, str]]:
     return pairs or [(str(a), str(b)) for a, b in DEFAULT_PDF_TEMPLATE[key]]
 
 
-#: Tests whose Min/Max are shown as "-" (screen, PDF, CSV). The Polarity Check
+#: Tests whose Min/Max are shown as "-" (screen, PDF, CSV). The Polarity Test
 #: limits are internal (a no-output floor and a sanity ceiling), not a spec
-#: range, and printing them confused readers (2026-11-01).
-HIDDEN_LIMIT_TESTS = frozenset({"Polarity Check"})
+#: range, and printing them confused readers (2026-11-01). The old name is kept
+#: so results stored before the rename (1-Dec-2026) still show "-".
+HIDDEN_LIMIT_TESTS = frozenset({POLARITY_TEST, "Polarity Check"})
 HIDDEN_LIMIT_TEXT = "-"
 
 
@@ -392,7 +394,7 @@ def is_polarity_row(row: dict[str, Any], test_name: str = "") -> bool:
 def polarity_text(row: dict[str, Any]) -> str:
     """The detected polarity: "Positive" or "Negative / no voltage".
 
-    The Polarity Check passes only on a positive output voltage above its
+    The Polarity Test passes only on a positive output voltage above its
     floor (customer GUI review 2026-11-30). A reversed UUT reads about 0 V on
     the 3316G, not a negative voltage, so it cannot be told from a dead one.
     The voltage itself stays in the XML report (Appendix B).
@@ -466,8 +468,8 @@ def _merge_point_rows(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Rows for "All Recorded Steps": one per measurement point, as on screen.
 
     The V/I/P/R steps of one point (same loop, `report_test` and `Measurement`
-    index) become one row named like the results table ("Burn-In / Continuous
-    Load Test  t2 (15 min)"), with the values joined in the Value column. Min,
+    index) become one row named like the results table ("High Load Burn-In
+    Test  t2 (15 min)"), with the values joined in the Value column. Min,
     Max and the verdict come from the limited quantity (voltage); any failing
     member fails the row; a point whose steps were all skipped is N/A. Steps
     without a `Quantity` (input check, LED, older scripts) and single-reading
@@ -545,7 +547,7 @@ _APPENDIX_A_QUANTITIES = (
 def _measurement_lines(rows: list[dict[str, Any]]) -> list[tuple[str, str]]:
     """`(label, text)` measurement lines for one Appendix A test section.
 
-    Multi-point tests (Burn-In) are keyed by `report_index` and labelled
+    Multi-point tests (High Load) are keyed by `report_index` and labelled
     t1/t2/t3; single-point tests get one unlabelled line. Quantities come from
     `report_quantity`, so the order follows the spec rather than script order.
     """

@@ -1,26 +1,27 @@
-"""Admin: database audit entries and decrypted daily hardware/security logs.
+"""Admin: the database audit entries (who did what, and when).
 
-Customer GUI review (2026-11-30): full timestamps with seconds and the UTC
-offset, "Record ID", a search hint naming the columns, "View Selected Details"
-in its own window, "Decrypt & View", and only verified daily log files
-(`sys_YYYYMMDD.dat`, size, per-line integrity, dates) are shown.
+Customer GUI review (2026-11-30): full timestamps with seconds (the UTC
+offset was dropped on 1-Dec-2026), "Record ID", a search hint naming the columns, "View Selected Details"
+in its own window.
+
+1-Dec-2026 (decided with the user): the "Daily Hardware Trace" part (decrypt
+and view the encrypted daily `sys_YYYYMMDD.dat` log, with a password) was
+removed from this window. "Export Selected to TXT" asks for no password and
+writes the selected rows followed by the daily log of each day they cover,
+decrypted with the station's key and checked line by line (the same checks
+the removed viewer made). Every export is written to the audit log.
 """
 
 from __future__ import annotations
 
 import json
 from datetime import date, datetime
-from pathlib import Path
 
-from PySide6.QtCore import QDate, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QTextCharFormat
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QDateEdit,
     QDialog,
-    QDialogButtonBox,
     QFileDialog,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -30,31 +31,59 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QTextEdit,
     QVBoxLayout,
-    QWidget,
 )
 
 from config import LOG_ENCRYPTION_PASSWORD
 from logic.database_manager import DatabaseManager
 from logic.secure_logger import LogFileCheck, get_secure_logger
-from ui.ui_helpers import attach_password_visibility_toggle
 
 
 def display_timestamp(text: str) -> str:
-    """`2026-11-04T13:07:04.123456` -> `2026-11-04 13:07:04 +02:00`.
+    """`2026-11-04T13:07:04.123456` -> `2026-11-04 13:07:04` (station local time).
 
-    Stored times are the station's local time without a zone; the offset is
-    the one Windows applied on that date (so +03:00 in summer). Text that is
-    not a timestamp is returned unchanged.
+    Full date and time with seconds (LOGS-001). The time-zone offset that
+    followed ("+02:00") was removed on 1-Dec-2026 at the user's request: every
+    time in the program is the station's local time. A time stored with a zone
+    is shown in local time. Text that is not a timestamp is returned unchanged.
     """
     try:
         moment = datetime.fromisoformat(str(text).strip())
     except (TypeError, ValueError):
         return str(text)
-    if moment.tzinfo is None:
+    if moment.tzinfo is not None:
         moment = moment.astimezone()
-    offset = moment.strftime("%z")
-    offset = f"{offset[:3]}:{offset[3:]}" if len(offset) == 5 else offset
-    return f"{moment:%Y-%m-%d %H:%M:%S} {offset}".rstrip()
+    return f"{moment:%Y-%m-%d %H:%M:%S}"
+
+
+def _file_header(check: LogFileCheck) -> list[str]:
+    """Which file the records come from, and what the checks found."""
+    return [
+        f"File: {check.path}",
+        f"Size: {check.size:,} bytes    SHA-256: {check.sha256}",
+        f"Records: {len(check.records)} of {check.lines} verified"
+        + ("" if not check.problems else "  -  " + "; ".join(check.problems)),
+        "-" * 80,
+    ]
+
+
+def _format_records(records: list[dict]) -> list[str]:
+    """One readable line per decrypted log record."""
+    lines: list[str] = []
+    for rec in records:
+        payload = rec.get("payload")
+        if isinstance(payload, str):
+            payload_s = payload
+        elif payload is not None:
+            try:
+                payload_s = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+            except (TypeError, ValueError):
+                payload_s = repr(payload)
+        else:
+            payload_s = ""
+        lines.append(
+            f"[{display_timestamp(str(rec.get('ts', '')))}] {rec.get('category', '')} {payload_s}"
+        )
+    return lines
 
 
 class _DetailsDialog(QDialog):
@@ -88,38 +117,15 @@ class _NumericTableItem(QTableWidgetItem):
             return super().__lt__(other)
 
 
-class _ExportPasswordDialog(QDialog):
-    """Small modal that collects the admin password with a visibility toggle."""
-
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Security Verification")
-        layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Enter Admin Password to export:"))
-        self._edit = QLineEdit()
-        self._edit.setEchoMode(QLineEdit.EchoMode.Password)
-        attach_password_visibility_toggle(self._edit)
-        layout.addWidget(self._edit)
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def password(self) -> str:
-        return self._edit.text()
-
-
 class AuditViewerDialog(QDialog):
     def __init__(self, parent=None, *, username: str = "", employee_id: str = "") -> None:
         super().__init__(parent)
         self._db = DatabaseManager()
-        #: Who opened the window - written with every "Hardware log opened" row.
+        #: Who opened the window - written with every "Audit log exported" row.
         self._username = username
         self._employee_id = employee_id
         self.setWindowTitle("Logs")
-        self.resize(980, 560)
+        self.resize(980, 600)
 
         root = QVBoxLayout(self)
 
@@ -147,10 +153,10 @@ class AuditViewerDialog(QDialog):
             ["Record ID", "Timestamp", "Username", "Employee ID", "Action", "Details"]
         )
         self._audit_table.horizontalHeader().setStretchLastSection(True)
-        # The full "2026-11-04 13:07:04 +02:00" must be readable in the table.
+        # The full "2026-11-04 13:07:04" must be readable in the table.
         metrics = self._audit_table.fontMetrics()
         self._audit_table.setColumnWidth(
-            1, metrics.horizontalAdvance("2026-11-04 13:07:04 +02:00") + 24
+            1, metrics.horizontalAdvance("2026-11-04 13:07:04") + 24
         )
         self._audit_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._audit_table.setSelectionBehavior(
@@ -162,48 +168,6 @@ class AuditViewerDialog(QDialog):
         self._audit_table.setSortingEnabled(True)
         root.addWidget(self._audit_table, stretch=1)
 
-        hw_box = QGroupBox("Daily Hardware Trace")
-        hw_root = QVBoxLayout(hw_box)
-
-        ctrl = QHBoxLayout()
-        ctrl.addWidget(QLabel("Date"))
-        self._hw_date = QDateEdit()
-        self._hw_date.setCalendarPopup(True)
-        self._hw_date.setDate(date.today())
-        self._hw_date.setDisplayFormat("yyyy-MM-dd")
-        self._hw_date.setMinimumWidth(130)
-        ctrl.addWidget(self._hw_date)
-        self._btn_today = QPushButton("Today")
-        self._btn_today.clicked.connect(lambda: self._hw_date.setDate(QDate.currentDate()))
-        ctrl.addWidget(self._btn_today)
-        # "&&" shows one "&"; a single "&" is a Qt shortcut marker and vanishes.
-        btn_decrypt = QPushButton("Decrypt && View")
-        btn_decrypt.clicked.connect(self._decrypt_hardware_day)
-        ctrl.addWidget(btn_decrypt)
-        btn_load_file = QPushButton("Load File...")
-        btn_load_file.clicked.connect(self._load_manual_file)
-        ctrl.addWidget(btn_load_file)
-        btn_refresh = QPushButton("Refresh")
-        btn_refresh.clicked.connect(self._refresh_audit_table)
-        ctrl.addWidget(btn_refresh)
-        ctrl.addStretch()
-        hw_root.addLayout(ctrl)
-
-        pwd_row = QHBoxLayout()
-        pwd_row.addWidget(QLabel("Password"))
-        self._hw_password = QLineEdit()
-        self._hw_password.setEchoMode(QLineEdit.EchoMode.Password)
-        self._hw_password.setPlaceholderText("Log decryption password")
-        attach_password_visibility_toggle(self._hw_password)
-        pwd_row.addWidget(self._hw_password, stretch=1)
-        hw_root.addLayout(pwd_row)
-
-        self._hw_text = QTextEdit()
-        self._hw_text.setReadOnly(True)
-        hw_root.addWidget(self._hw_text, stretch=1)
-
-        root.addWidget(hw_box, stretch=1)
-
         row = QHBoxLayout()
         row.addStretch()
         close_btn = QPushButton("Close")
@@ -211,85 +175,7 @@ class AuditViewerDialog(QDialog):
         row.addWidget(close_btn)
         root.addLayout(row)
 
-        self._setup_calendar_widget()
-        QTimer.singleShot(0, self._setup_calendar_widget)
         self._refresh_audit_table()
-        self._highlight_available_dates()
-
-
-    def _make_point_font(
-        self,
-        source_font: QFont | None = None,
-        point_size: int = 10,
-        bold: bool = False,
-    ) -> QFont:
-        """Return a fresh font with an explicit, valid point size.
-
-        Qt sometimes stores fonts with pointSize() == -1, especially when fonts
-        are inherited from stylesheets or resolved through widgets. Constructing
-        a fresh font avoids copying an invalid point size into calendar formats.
-        """
-        family = source_font.family() if source_font is not None else ""
-        font = QFont(family or "Segoe UI")
-        font.setPointSize(point_size)
-        font.setBold(bold)
-        return font
-
-
-    def _setup_calendar_widget(self) -> None:
-        """Configure the popup calendar and force a valid base font."""
-        calendar = self._hw_date.calendarWidget()
-
-        calendar.setVerticalHeaderFormat(calendar.VerticalHeaderFormat.NoVerticalHeader)
-        calendar.setGridVisible(False)
-
-        safe_calendar_font = self._make_point_font(calendar.font(), point_size=10)
-        calendar.setFont(safe_calendar_font)
-
-        safe_date_edit_font = self._make_point_font(self._hw_date.font(), point_size=10)
-        self._hw_date.setFont(safe_date_edit_font)
-
-        for child in calendar.findChildren(QWidget):
-            child.setFont(self._make_point_font(child.font(), point_size=10))
-
-
-    def _highlight_available_dates(self) -> None:
-        """Bold+blue dates in the calendar widget that have a ``sys_*.dat`` file."""
-        logger = get_secure_logger()
-        logs_dir: Path = logger._dir
-
-        if not logs_dir.is_dir():
-            return
-
-        calendar = self._hw_date.calendarWidget()
-
-        highlight_font = self._make_point_font(
-            calendar.font(), point_size=10, bold=True
-        )
-
-        fmt = QTextCharFormat()
-        fmt.setFont(highlight_font)
-        fmt.setForeground(QColor("#0284c7"))
-        fmt.setBackground(QColor("#e0f2fe"))
-
-        for p in logs_dir.glob("sys_*.dat"):
-            stem = p.stem
-            date_str = stem.removeprefix("sys_")
-
-            if len(date_str) != 8:
-                continue
-
-            try:
-                qd = QDate(
-                    int(date_str[:4]),
-                    int(date_str[4:6]),
-                    int(date_str[6:8]),
-                )
-            except (ValueError, IndexError):
-                continue
-
-            if qd.isValid():
-                calendar.setDateTextFormat(qd, fmt)
 
     def _refresh_audit_table(self) -> None:
         self._audit_table.setSortingEnabled(False)
@@ -329,14 +215,12 @@ class AuditViewerDialog(QDialog):
             self._audit_table.setRowHidden(r, not visible)
 
     def _export_selected_to_txt(self) -> None:
-        dlg = _ExportPasswordDialog(self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        password = dlg.password()
-        if password != LOG_ENCRYPTION_PASSWORD:
-            QMessageBox.warning(self, "Export", "Incorrect password.")
-            return
+        """Write the selected rows, then the daily log of each of their days.
 
+        No password (1-Dec-2026): opening this window already needs an Admin
+        login, and the daily log is decrypted with the station's own key. The
+        export itself is recorded in the audit log.
+        """
         selected_rows = sorted(set(item.row() for item in self._audit_table.selectedItems()))
         if not selected_rows:
             QMessageBox.warning(self, "Export", "No rows selected. Select one or more rows first.")
@@ -346,135 +230,67 @@ class AuditViewerDialog(QDialog):
         )
         if not path:
             return
-        lines: list[str] = []
+        rows: list[str] = []
+        days: set[date] = set()
         for r in selected_rows:
             ts = self._audit_table.item(r, 1)
             user = self._audit_table.item(r, 2)
             action = self._audit_table.item(r, 4)
             details = self._audit_table.item(r, 5)
-            lines.append(
+            rows.append(
                 f"[{ts.text() if ts else ''}] "
                 f"| User: {user.text() if user else ''} "
                 f"| Action: {action.text() if action else ''} "
                 f"| Details: {details.text() if details else ''}"
             )
+            try:
+                days.add(date.fromisoformat((ts.text() if ts else "")[:10]))
+            except ValueError:
+                pass
+        text = [f"AUDIT LOG - {len(rows)} selected row(s)", "=" * 80, *rows, ""]
+        for day in sorted(days):
+            text += self._daily_log_section(day)
         try:
             with open(path, "w", encoding="utf-8") as fh:
-                fh.write("\n".join(lines))
-            QMessageBox.information(
-                self, "Export", f"Exported {len(lines)} row(s) to:\n{path}"
-            )
+                fh.write("\n".join(text))
         except OSError as exc:
             QMessageBox.critical(self, "Export Failed", str(exc))
-
-    def _decrypt_hardware_day(self) -> None:
-        pwd = self._hw_password.text()
-        if not pwd:
-            QMessageBox.warning(self, "Hardware log", "Enter the log password.")
             return
-        qd = self._hw_date.date()
-        day = date(qd.year(), qd.month(), qd.day())
-        path = get_secure_logger().day_file_path(day)
-        if not path.is_file():
-            self._hw_text.clear()
-            QMessageBox.information(self, "Hardware log", "No log file for selected date.")
-            return
-        self._show_verified_file(path, pwd)
-
-    def _show_verified_file(self, path: Path, pwd: str) -> None:
-        """Check the file (name, size, every line's integrity, dates), then show it."""
-        try:
-            check = get_secure_logger().verify_file(path, pwd)
-        except ValueError as exc:
-            self._hw_text.clear()
-            QMessageBox.warning(self, "Hardware log", str(exc))
-            return
-        except OSError as exc:
-            self._hw_text.clear()
-            QMessageBox.critical(self, "Hardware log", f"{path}: {exc}")
-            return
-        self._audit_log_view(check)
-        if not check.records:
-            self._hw_text.clear()
-            QMessageBox.critical(
-                self,
-                "Decryption Error",
-                "Incorrect password or corrupted log file - no line passed the "
-                f"integrity check ({check.lines} line(s) in {path.name}).",
-            )
-            return
-        self._hw_text.setPlainText(self._file_header(check) + self._format_records(check.records))
-        if check.problems:
-            QMessageBox.warning(
-                self,
-                "Hardware log",
-                f"{path.name} was opened, but:\n\n- " + "\n- ".join(check.problems),
-            )
+        self._audit_export(len(rows), sorted(days), path)
+        QMessageBox.information(
+            self,
+            "Export",
+            f"Exported {len(rows)} row(s) and the daily log of "
+            f"{len(days)} day(s) to:\n{path}",
+        )
 
     @staticmethod
-    def _file_header(check: LogFileCheck) -> str:
-        """Where the shown records come from, and what the checks found."""
-        lines = [
-            f"File: {check.path}",
-            f"Size: {check.size:,} bytes    SHA-256: {check.sha256}",
-            f"Records: {len(check.records)} of {check.lines} verified and shown"
-            + ("" if not check.problems else "  -  " + "; ".join(check.problems)),
-            "-" * 80,
-            "",
-        ]
-        return "\n".join(lines)
+    def _daily_log_section(day: date) -> list[str]:
+        """The decrypted daily log of `day`, with what its checks found."""
+        title = f"DAILY LOG - {day:%Y-%m-%d}"
+        path = get_secure_logger().day_file_path(day)
+        if not path.is_file():
+            return [title, "=" * 80, "No daily log file for this day.", ""]
+        try:
+            check = get_secure_logger().verify_file(path, LOG_ENCRYPTION_PASSWORD)
+        except (ValueError, OSError) as exc:
+            return [title, "=" * 80, f"{path.name} could not be read: {exc}", ""]
+        return [title, "=" * 80, *_file_header(check), *_format_records(check.records), ""]
 
-    def _audit_log_view(self, check: LogFileCheck) -> None:
-        """Every opened log is evidence: which file (hash) and what was verified."""
+    def _audit_export(self, count: int, days: list[date], path: str) -> None:
+        """Who exported what, and to which file."""
         try:
             self._db.log_audit_action(
-                "Hardware log opened",
+                "Audit log exported",
                 username=self._username,
                 employee_id=self._employee_id,
                 details=(
-                    f"{check.path.name}; sha256={check.sha256[:16]}; "
-                    f"{len(check.records)}/{check.lines} records verified"
-                    + ("" if not check.problems else "; " + "; ".join(check.problems))
+                    f"{count} row(s) and the daily log of "
+                    f"{', '.join(f'{d:%Y-%m-%d}' for d in days) or 'no day'} to {path}"
                 ),
             )
         except Exception:
             pass
-
-    def _format_records(self, records: list[dict]) -> str:
-        """Render decrypted log records into human-readable lines."""
-        lines: list[str] = []
-        for rec in records:
-            ts_s = str(rec.get("ts", ""))
-            cat_s = str(rec.get("category", ""))
-            payload = rec.get("payload")
-            if isinstance(payload, str):
-                payload_s = payload
-            elif payload is not None:
-                try:
-                    payload_s = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
-                except (TypeError, ValueError):
-                    payload_s = repr(payload)
-            else:
-                payload_s = ""
-            lines.append(f"[{display_timestamp(ts_s)}] {cat_s} {payload_s}")
-        return "\n".join(lines)
-
-    def _load_manual_file(self) -> None:
-        """Open a daily hardware log (sys_YYYYMMDD.dat) from disk, e.g. a copy
-        from another station; it is verified before anything is shown."""
-        pwd = self._hw_password.text()
-        if not pwd:
-            QMessageBox.warning(self, "Hardware log", "Enter the log password.")
-            return
-        file_path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Open Hardware Log",
-            str(get_secure_logger()._dir),
-            "Hardware logs (sys_*.dat)",
-        )
-        if not file_path:
-            return
-        self._show_verified_file(Path(file_path), pwd)
 
     def _view_selected_db_rows(self) -> None:
         """Show the selected audit rows in a separate read-only window."""
