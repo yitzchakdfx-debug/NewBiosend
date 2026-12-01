@@ -92,12 +92,13 @@ src/
   data/                # writable state (git-ignored)
     database.db        # SQLite
     logs/              # encrypted sys_YYYYMMDD.dat files
-    results/           # archived PDFs under <UUT>/<Serial>_<dd-mm-yyyy>_<HHhMMmSSs>/
+    results/           # archived PDFs under <UUT>/YYYYMMDD_HHMM_<SN>/
                        #   XML/Pending, XML/Transferred: MES transfer queue (see below)
     xml_transfer/      # service status.json, kick, transfer_log.db, service.log
                        #   files named YYYYMMDD_HHMM_<SN>.pdf / .xml (customer POD)
-                       #   one folder per test, named by serial and test start,
-                       #   day first, e.g. 2456_19-10-2026_13h06m53s (2026-10-28)
+                       #   one folder per test, named like its reports, e.g.
+                       #   20261201_1430_2456/ (1-Dec-2026; was 2456_19-10-2026_13h06m53s);
+                       #   the same unit again in the same minute -> folder and files _2, _3
                        # results/XML/: a copy of every CAMSTAR XML report
                        #   (or XML_EXPORT_DIR, e.g. a share); never overwritten,
                        #   a failed copy warns (XmlCopyError) - the unit copy stays

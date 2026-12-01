@@ -66,7 +66,7 @@ def sanitize_path_segment(value: str) -> str:
 
 
 class ReportGenerator:
-    """Writes PDF/XML archives under data/results/<UUT>/<Serial>_<dd-mm-yyyy>_<HHhMMmSSs>/ as YYYYMMDD_HHMM_<SN>.pdf/.xml, and optional manual exports."""
+    """Writes PDF/XML archives under data/results/<UUT>/YYYYMMDD_HHMM_<SN>/ as YYYYMMDD_HHMM_<SN>.pdf/.xml, and optional manual exports."""
 
     def __init__(self, base_dir: Path | None = None) -> None:
         self._base = base_dir if base_dir is not None else report_paths.results_dir()
@@ -75,6 +75,8 @@ class ReportGenerator:
         self.fallback_notes: list[str] = []
         #: The XML's copy in the transfer service's Pending folder, once queued.
         self.pending_xml: Path | None = None
+        #: Folder and file stem reserved for each run (see `_resolved_archive_paths`).
+        self._archive_paths: dict[tuple[str, str, str], tuple[Path, str]] = {}
 
     def _write_archived(self, run_meta: dict[str, Any], name: Callable[[str], str],
                         write: Callable[[Path], None]) -> Path:
@@ -82,7 +84,7 @@ class ReportGenerator:
 
         A report must never be lost because the reports folder — typically a
         network share — is unreachable at that moment. The fallback keeps the
-        same `<UUT>/<SN>_<date_time>/` layout under the station's own folder and
+        same `<UUT>/<YYYYMMDD_HHMM_SN>/` layout under the station's own folder and
         records a note the caller shows the operator.
         """
         archive_dir, stem = self._resolved_archive_paths(run_meta)
@@ -115,29 +117,64 @@ class ReportGenerator:
         completes.  The timestamp component will differ from the actual write
         time; callers should treat this as an *approximate* path.
         """
-        archive_dir, stem = self._resolved_archive_paths(run_meta)
+        archive_dir, stem = self._resolved_archive_paths(run_meta, reserve=False)
         return archive_dir / (stem + suffix)
 
-    def _resolved_archive_paths(self, run_meta: dict[str, Any]) -> tuple[Path, str]:
-        """Sanitized subdirectory (uut/serial_date_time), timestamp stem for filenames.
+    def _resolved_archive_paths(
+        self, run_meta: dict[str, Any], *, reserve: bool = True
+    ) -> tuple[Path, str]:
+        """The test's folder `<UUT>/<stem>/` and the stem of its file names.
 
-        Each test gets its own folder, named with the unit's serial and when its
-        test started, day first: `2456_19-10-2026_13h06m53s` (Windows forbids
-        `:`). The start time, not the write time, so the PDF and the XML —
-        written by two separate calls — always land in the same folder.
+        Customer POD: every PDF and XML is named YYYYMMDD_HHMM_SN, from the
+        unit's test start (not the write time), so the two files of one test
+        share one identifier. The test's folder has the same name as its
+        reports (1-Dec-2026; it was `<SN>_<dd-mm-yyyy>_<HHhMMmSSs>`).
+
+        The name has no seconds, so the same unit tested again within the same
+        minute would land in the folder of the earlier test and overwrite its
+        reports. The first call of a run therefore reserves a folder that does
+        not exist yet (creating it is atomic, so it is never shared), adding
+        `_2`, `_3`... to the folder and the file names, as the MES Pending
+        queue does. The answer is kept per run, so the PDF and the XML of one
+        test always land together. `reserve=False` (a preview) creates nothing.
         """
         uut_seg = sanitize_path_segment(str(run_meta.get("uut_type", "")).strip())
         sn_seg = sanitize_path_segment(str(run_meta.get("serial_number", "")).strip())
+        key = (uut_seg, sn_seg, str(run_meta.get("start_time", "")))
+        cached = self._archive_paths.get(key)
+        if cached is not None:
+            return cached
 
         try:
             started = datetime.fromisoformat(str(run_meta.get("start_time", "")))
         except ValueError:
             started = datetime.now()
-        archive_dir = self._base / uut_seg / f"{sn_seg}_{started.strftime('%d-%m-%Y_%Hh%Mm%Ss')}"
-        # Customer POD: every PDF and XML is named YYYYMMDD_HHMM_SN, from the
-        # unit's test start, so the two files of one test share one identifier.
-        stem = f"{started.strftime('%Y%m%d_%H%M')}_{sn_seg}"
-        return archive_dir, stem
+        base_stem = f"{started.strftime('%Y%m%d_%H%M')}_{sn_seg}"
+        parent = self._base / uut_seg
+        if not reserve:
+            return parent / base_stem, base_stem
+        # The station's own folder is checked too: an earlier report of the
+        # same minute may have been saved there while the share was down.
+        local_parent = report_paths.local_results_dir() / uut_seg
+        stem = base_stem
+        for n in range(2, 1000):
+            if local_parent != parent and (local_parent / stem).exists():
+                stem = f"{base_stem}_{n}"
+                continue
+            try:
+                (parent / stem).mkdir(parents=True, exist_ok=False)
+                break
+            except OSError:
+                # Only this test's folder already existing means "taken". An
+                # error anywhere else (the share is down, a file where a folder
+                # should be - Windows reports some of these as FileExistsError
+                # too) means it cannot be reached: `_write_archived` then saves
+                # the report locally and tells the operator.
+                if not (parent / stem).is_dir():
+                    break
+                stem = f"{base_stem}_{n}"
+        self._archive_paths[key] = (parent / stem, stem)
+        return parent / stem, stem
 
     def generate_pdf_auto_archive(
         self,
