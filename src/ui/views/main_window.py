@@ -1888,13 +1888,10 @@ class MainWindow(QMainWindow):
             self.link_led.set_state(state, f"Load at {self._link_host} ({how})")
         elif not normalize_resource(resolved_visa_resource()):
             port = self._ping.usb_port
-            self.link_led.set_state(
-                state,
-                f"USB load on {port} (found automatically)" if port
-                else "No USB load found (no Prolific USB-serial port) - check the USB cable and the load's power",
-            )
+            found = f" (port {port} found automatically)" if port else ""
+            self.link_led.set_state(state, f"{self._ping.detail}{found}")
         else:
-            self.link_led.set_state(state, f"Load at {resolved_visa_resource()} (USB/COM device present)")
+            self.link_led.set_state(state, f"Load at {resolved_visa_resource()}: {self._ping.detail}")
         if state == "ok" and self._loads_unconfirmed:
             self._loads_off_after_reconnect()
 

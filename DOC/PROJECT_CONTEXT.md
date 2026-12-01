@@ -515,8 +515,13 @@ in the toolbar, right of the active script: green "Load connected", orange
 or "Simulator". With **no load address** (USB auto-discovery) the probe looks for
 a Prolific USB-serial COM port (VID 067B - the 3300G's USB chip, PL2303TA /
 PL2303GC) by listing the ports only (`link_led.find_usb_load_port`, nothing is
-opened): green "Load connected" with "USB load on COMx (found automatically)" in
-the tooltip, red when none is found. Until 2026-12-01 it stayed grey "Load: not
+opened), then - because the Prolific chip is powered by the USB cable and the
+port stays listed with the 3300G switched off - opens it for a moment, asks
+`*IDN?`, hands the panel back (`LOCAL`) and closes it (`link_led.serial_load_state`):
+green "Load connected" when the load answers ("USB load on COMx answers" in the
+tooltip), red when the port is missing or the load does not answer ("is the
+load switched on?"); a port another program holds (a run, the scan) counts as
+in use = present. A typed COM address gets the same answer check. Until 2026-12-01 it stayed grey "Load: not
 checked" between runs although the load was connected (seen on the station with
 a PL2303GC on COM21); Connections > Check connection with an empty address does
 the same check (Detected on COMx / Not detected) and audits it. A green probe

@@ -65,6 +65,72 @@ def find_usb_load_port() -> str:
     return ""
 
 
+def serial_load_state(port: str, timeout_s: float = 0.6) -> tuple[str, str]:
+    """Does the load on COM `port` answer? ("ok" | "down", reason for the tooltip).
+
+    The Prolific chip is powered by the USB cable, so the COM port stays in
+    Windows' list when the 3300G is switched off (station, 1-Dec-2026): being
+    listed is not enough. The port is opened for a moment, `*IDN?` is asked and
+    the front panel handed back (`PRODIGIT_SERIAL_RELEASE_CMD`, as at the end
+    of every run), then it is closed. A port that another program holds - our
+    own run or the channel scan - is in use, so the load is there ("ok").
+    """
+    try:
+        import serial
+
+        from config import (
+            PRODIGIT_QUERY_ID,
+            PRODIGIT_SERIAL_BAUD,
+            PRODIGIT_SERIAL_FLOW,
+            PRODIGIT_SERIAL_RELEASE_CMD,
+            PRODIGIT_VISA_WRITE_TERM,
+        )
+    except Exception as exc:  # pragma: no cover - packaging problem
+        return "down", f"cannot check {port}: {exc}"
+    flow = PRODIGIT_SERIAL_FLOW.strip().lower()
+    try:
+        baud = int(float(PRODIGIT_SERIAL_BAUD or 115200))
+    except ValueError:
+        baud = 115200
+    try:
+        link = serial.Serial(
+            port, baudrate=baud, bytesize=8, parity="N", stopbits=1,
+            rtscts=flow == "rtscts", xonxoff=flow == "xonxoff",
+            timeout=timeout_s, write_timeout=timeout_s,
+        )
+    except Exception as exc:
+        text = str(exc).lower()
+        if "denied" in text or "permission" in text or "in use" in text:
+            return "ok", f"{port} is in use (a run or the channel scan)"
+        return "down", f"{port} cannot be opened: {exc}"
+    term = PRODIGIT_VISA_WRITE_TERM or "\r\n"
+    try:
+        link.reset_input_buffer()
+        link.write((PRODIGIT_QUERY_ID + term).encode("ascii", "replace"))
+        answer = link.readline().decode("ascii", "replace").strip()
+        release = PRODIGIT_SERIAL_RELEASE_CMD.strip()
+        if release:
+            try:
+                link.write((release + term).encode("ascii", "replace"))
+            except Exception:
+                pass
+    except Exception as exc:
+        # A switched-off 3300G does not raise CTS, so with hardware flow
+        # control the write itself times out (station, 1-Dec-2026).
+        answer = ""
+        why = f"no answer on {port} - is the load switched on? ({exc})"
+    else:
+        why = f"no answer on {port} - is the load switched on?"
+    finally:
+        try:
+            link.close()
+        except Exception:
+            pass
+    if answer:
+        return "ok", f"USB load on {port} answers"
+    return "down", why
+
+
 def host_from_visa(resource: str) -> str:
     """IP/host of a `TCPIP0::192.168.16.123::4001::SOCKET` resource, else ""."""
     match = re.match(r"^\s*TCPIP\d*::([^:]+)::", resource or "", re.IGNORECASE)
@@ -136,6 +202,8 @@ class PingProbe(QObject):
         self._busy = False
         #: The COM port `probe_usb_auto` found ("" = none).
         self.usb_port = ""
+        #: Why the last USB / COM check gave its result (for the tooltip).
+        self.detail = ""
 
     def probe(self, host: str, port: int | None = None) -> None:
         if self._busy or not host:
@@ -180,19 +248,31 @@ class PingProbe(QObject):
         threading.Thread(target=self._run_usb_auto, daemon=True).start()
 
     def _run_usb_auto(self) -> None:
-        port = ""
+        port, state = "", "down"
+        self.detail = "No USB load found (no Prolific USB-serial port) - check the USB cable"
         try:
-            port = find_usb_load_port()
+            with PingProbe._wire_lock:
+                port = find_usb_load_port()
+                if port:
+                    # Listed is not enough: the load may be switched off.
+                    state, self.detail = serial_load_state(port)
         finally:
             self.usb_port = port
             self._busy = False
-        self.result.emit("ok" if port else "down")
+        self.result.emit(state)
 
     def _run_resource(self, resource: str) -> None:
         state = "down"
+        self.detail = f"{resource} is not connected"
         try:
             with PingProbe._wire_lock:
-                state = "ok" if self._resource_present(resource) else "down"
+                present = self._resource_present(resource)
+                com = re.fullmatch(r"ASRL(\d+)::INSTR", resource.strip().upper())
+                if present and com:
+                    # A COM port: the load must also answer (it may be off).
+                    state, self.detail = serial_load_state(f"COM{com.group(1)}")
+                elif present:
+                    state, self.detail = "ok", f"{resource} is connected"
         finally:
             self._busy = False
         self.result.emit(state)
