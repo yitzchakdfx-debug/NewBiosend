@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -32,6 +33,8 @@ from PySide6.QtWidgets import (
     QListWidget,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -97,7 +100,21 @@ class ConnectionsDialog(QDialog):
         self.setWindowTitle("Connections" if self._can_station else "Connections - Load modules")
         self.resize(560, 420)
 
-        root = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        # The sections scroll; Save / Cancel stay below them. On a small screen
+        # the Admin's dialog is taller than the screen, and without the scroll
+        # Qt squashed every row and cut the buttons in half.
+        scroll = QScrollArea()
+        scroll.setObjectName("conn_scroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        content.setObjectName("conn_contents")
+        scroll.setStyleSheet(
+            "QScrollArea#conn_scroll, QWidget#conn_contents { background: transparent; border: none; }"
+        )
+        root = QVBoxLayout(content)
+        root.setContentsMargins(0, 0, 4, 0)
 
         # Both controls are seeded from the STORED override, not from the
         # effective value. Seeding from the effective value looked friendlier but
@@ -111,16 +128,17 @@ class ConnectionsDialog(QDialog):
             self._build_station_sections(root, stored_settings)
 
         self._build_load_modules(root, stored_settings)
+        root.addStretch(1)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
-        # Sized to the content: a fixed height squashed the rows. Wider for the
-        # Admin, whose MES row also has a "Check folder" button.
-        self.resize(640 if self._can_station else 560, self.sizeHint().height())
+        outer.addWidget(buttons)
+        self._fit_to_screen(content, buttons)
 
         if self._can_station:
             # Once on opening, after the window is shown (both run off the GUI thread).
@@ -412,6 +430,32 @@ class ConnectionsDialog(QDialog):
         self._refresh_serial_choices()
 
     # --- helpers ----------------------------------------------------------------
+
+    def _fit_to_screen(self, content: QWidget, buttons: QWidget) -> None:
+        """Size to the content, but never larger than the screen (it scrolls then).
+
+        Wider for the Admin, whose MES row also has a "Check folder" button.
+        """
+        margins = self.layout().contentsMargins()
+        scrollbar = self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
+        width = max(
+            640 if self._can_station else 560,
+            content.sizeHint().width() + scrollbar + margins.left() + margins.right(),
+        )
+        height = (
+            content.sizeHint().height()
+            + buttons.sizeHint().height()
+            + self.layout().spacing()
+            + margins.top()
+            + margins.bottom()
+        )
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            width = min(width, int(avail.width() * 0.95))
+            # Leaves room for the title bar.
+            height = min(height, int(avail.height() * 0.90))
+        self.resize(width, height)
 
     def _show_effective_load(self, text: str) -> None:
         from drivers.visa_address import normalize_resource
