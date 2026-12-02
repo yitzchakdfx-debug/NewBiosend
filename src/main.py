@@ -74,6 +74,11 @@ def main() -> int:
         print(f"Note: Could not set AppUserModelID: {e}")
 
     app = QApplication.instance() or QApplication(sys.argv)
+    from ui import window_fit
+
+    # Every window and dialog is pulled into the screen's work area when it
+    # is shown, so its title bar can never open above the screen.
+    window_fit.install(app)
 
     # The single-instance check comes before any cleanup: a second launch used
     # to sweep tmp\ (deleting the running instance's active script) before it

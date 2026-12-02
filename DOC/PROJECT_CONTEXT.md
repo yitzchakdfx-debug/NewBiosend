@@ -363,6 +363,21 @@ that it clears on its own within a couple of minutes. The bare code cost three
 debugging rounds. A second copy of the app is prevented by
 `SingleInstanceLock` (Windows named mutex, `logic/file_lock.py`).
 
+## Windows always on the screen (2026-12-02)
+
+Reported at a station: the main window sometimes opened with its title bar above
+the screen (it could not be dragged back), and Connections sometimes opened badly
+placed. Windows chooses where a new window goes; nothing checked the result.
+`ui/window_fit.py` installs one application-wide filter (`main.py`): right after a
+window or dialog (`Qt.Window` / `Qt.Dialog`, message boxes included) is shown, it is
+shrunk to the work area if larger (never below its minimum size) and moved so that
+its whole frame is inside the work area; if even the minimum does not fit, the
+title bar (top-left) stays on the screen. Popups, menus, tooltips and maximized /
+full-screen windows are left alone. Checked on the real Windows platform at 100 %,
+125 % and 150 % (main window placed 120 px above the screen, windows taller than the
+screen, Connections, a message box, a combo popup): 16/16; without the filter 6 of
+them fail.
+
 ## Program name: PowerSupply_ATE (2026-12-02)
 
 The program is no longer named after the UUT. Since 2026-12-02 the files are
