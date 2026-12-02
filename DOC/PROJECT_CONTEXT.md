@@ -31,7 +31,7 @@ floor operators.
 | Encryption | `cryptography` (Fernet / PBKDF2) |
 | COM ports | `pyserial` (optional; graceful fallback) |
 | Config | `python-dotenv` |
-| Build | PyInstaller onedir (`EM5406_Tester.spec`) |
+| Build | PyInstaller onedir (`PowerSupply_ATE.spec`) |
 | Python | 3.11+ |
 
 ---
@@ -363,6 +363,24 @@ that it clears on its own within a couple of minutes. The bare code cost three
 debugging rounds. A second copy of the app is prevented by
 `SingleInstanceLock` (Windows named mutex, `logic/file_lock.py`).
 
+## Program name: PowerSupply_ATE (2026-12-02)
+
+The program is no longer named after the UUT. Since 2026-12-02 the files are
+`PowerSupply_ATE.exe` and `PowerSupply_ATE_XmlTransfer.exe` (folder
+`PowerSupply_ATE`, specs `PowerSupply_ATE(.spec/_protected.spec)`), the
+Task Scheduler task is "PowerSupply ATE XML Transfer", `APP_TITLE` is
+"Power Supply ATE", the MES schema is `PowerSupply_ATE_Report.xsd` (content
+unchanged), the mutexes are `Local\PowerSupply_ATE_singleton` /
+`Local\PowerSupply_ATE_xml_transfer_<hash>` and the test-only variables are
+`PSATE_XML_*`. The part number stays only where it is UUT data: the default
+UUT types (`EM-5406-00`, `EM-5406-00F`), the report title from the
+specification, the test file header, the Connections placeholder and the
+MES example `<ProductName>`. The encrypted-log key does not depend on the
+name, so logs need no conversion. A station on an earlier RC is moved to a
+NEW folder (INSTALL.txt "Updating from RC4 or RC3"): the old folder's
+uninstall script removes the old task, so the old and new services never run
+side by side.
+
 ## Product name and branding (2026-11-17)
 
 The program carries no DFX name. (2026-11-17: window title, login screen,
@@ -378,8 +396,8 @@ Results > "Export to CSV" / "Export to PDF" were removed (2026-11-17): they
 only re-saved the last run's report, and every unit already gets its PDF and
 XML automatically. `ReportGenerator.generate_csv_file` remains, unused by the UI.
 
-Internal names follow the product too: mutexes `Local\EM5406_tester_singleton`
-and `Local\EM5406_xml_transfer_<hash>`, test variables `EM5406_XML_*`, the
+Internal names follow the product too: mutexes `Local\PowerSupply_ATE_singleton`
+and `Local\PowerSupply_ATE_xml_transfer_<hash>`, test variables `PSATE_XML_*`, the
 default `TESTER_SERIAL_NUMBER` "ATE-001". The encrypted-log salt changed
 (`secure_logger._SALT`). `migrate_legacy_logs` runs once at GUI start, before
 anything is logged (the GUI is the only writer, single instance): every
@@ -1088,7 +1106,7 @@ The MES asked for the report kind on the root element: every XML starts with
 station whose saved template is still an earlier, unedited default is moved to
 the new one at startup (`ensure_templates_seeded`, compared without comments
 and whitespace); an Admin-edited template is never touched. The XSD sent to the
-MES (`EM5406_Tester_Report.xsd`) requires the attribute.
+MES (`PowerSupply_ATE_Report.xsd`) requires the attribute.
 
 ## XML transfer to MES (customer POD "XML Transfer Service")
 
@@ -1096,11 +1114,11 @@ The customer's POD (draft) defines how XML reports reach CAMSTAR and what happen
 when the MES network folder is down. J&J asked for the service to run **outside
 the GUI**, with the GUI monitoring it.
 
-- **Two programs.** `EM5406_Tester.exe` (GUI) and `EM5406_XmlTransfer.exe`
+- **Two programs.** `PowerSupply_ATE.exe` (GUI) and `PowerSupply_ATE_XmlTransfer.exe`
   (`src/xml_service.py`, windowless). The service is started at logon by Task
   Scheduler (`install/install_xml_service_task.cmd`); the GUI also starts it
   (`xml_transfer.start_service`) before login and whenever it sees it stopped.
-  One copy per installation folder (mutex `Local\EM5406_xml_transfer_<hash of the data folder>`).
+  One copy per installation folder (mutex `Local\PowerSupply_ATE_xml_transfer_<hash of the data folder>`).
 - **Folders.** A finished report's XML is written to the unit folder as before
   and a copy is queued in `data/results/XML/Pending` (always local). The service
   copies each pending file to the MES folder (Connections > "MES folder (XML
@@ -1135,7 +1153,7 @@ the GUI**, with the GUI monitoring it.
   shown" is written. Every step of the check goes to the trace and the encrypted
   log, and errors in it are caught (2026-11-01: on a station the warning did not
   appear and, with no console in the EXE, left no trace).
-- **Service program missing (2026-11-30).** If `EM5406_XmlTransfer.exe` is not
+- **Service program missing (2026-11-30).** If `PowerSupply_ATE_XmlTransfer.exe` is not
   in the installation folder (`xml_transfer.service_missing()`; Windows locks a
   running EXE, so it can only be gone while the service is stopped), the GUI
   cannot start it and says so instead of blaming MES: the MES LED turns red
@@ -1214,7 +1232,7 @@ section).
   Execution" (`MAIN_PAGE_TITLE`). Since 2026-12-01 the main window's title bar
   shows `MAIN_PAGE_TITLE` too (like the login window, LOG-001), and the start-up
   message boxes use `SYSTEM_NAME` ("Power Supply ATE"). `APP_TITLE` (product
-  name, "EM-5406 Power Supply Load Tester") stays in About and the trace-log
+  name, "Power Supply ATE") stays in About and the trace-log
   export.
 - **Logs window.** Timestamps shown as `2026-11-04 13:07:04`
   (`audit_viewer_dialog.display_timestamp`; stored values unchanged - local time).
@@ -1313,7 +1331,7 @@ section).
 - **XML `<Result>` of a test not performed is empty** (customer request,
   2026-11-30; was `N/A`): `report_xml.NOT_PERFORMED_RESULT`. Its measurement
   `<Value>`s were already empty. PDF/CSV/screen still show N/A. **The MES schema
-  delivered with RC4 (`EM5406_Tester_Report.xsd`, `ResultType` = Pass / Fail /
+  delivered with RC4 (`PowerSupply_ATE_Report.xsd`, `ResultType` = Pass / Fail /
   N/A) rejects the empty value**; RC5 ships `MES_XML_Interface_v4` whose
   `ResultType` admits "" (and keeps N/A, so files from older versions still
   validate) and whose one-page summary says so. The MES side must install it.
@@ -1512,4 +1530,4 @@ skipping teardown does not leak it.
 - **How to add a real hardware driver?** Subclass `BaseDriver`, implement `connect/disconnect/execute_command/measurement_commands`; pass instance to `TestRunnerThread(driver=...)`
 - **How to add a new .env key?** Add to `config.py` via `env.get_str/bool/list`, add to `DOC/.env.example`
 - **Password hashing algo?** PBKDF2-HMAC-SHA256, 200k iterations, 16-byte salt, stored as BLOB
-- **Single instance enforcement?** Named Windows mutex `Local\EM5406_tester_singleton` via `ctypes`
+- **Single instance enforcement?** Named Windows mutex `Local\PowerSupply_ATE_singleton` via `ctypes`

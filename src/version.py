@@ -6,7 +6,7 @@ from env import get_str
 __version__ = get_str("APP_VERSION", "0.1.0-Beta")
 
 #: The product name shown in window titles, the login screen and About.
-APP_TITLE = "EM-5406 Power Supply Load Tester"
+APP_TITLE = "Power Supply ATE"
 
 #: Customer GUI review (2026-11-30): the system name used in page headings.
 SYSTEM_NAME = "Power Supply ATE"

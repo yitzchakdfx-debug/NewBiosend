@@ -2792,7 +2792,7 @@ class MainWindow(QMainWindow):
             self.append_trace("XML transfer service was not running - started it.")
 
     def _service_is_missing(self) -> bool:
-        """True (and logged once) when EM5406_XmlTransfer.exe is not installed."""
+        """True (and logged once) when PowerSupply_ATE_XmlTransfer.exe is not installed."""
         if not xml_transfer.service_missing():
             self._service_missing_logged = False
             return False

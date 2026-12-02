@@ -68,7 +68,7 @@ def _install_error_log() -> None:
 def main() -> int:
     _install_error_log()
     try:
-        myappid = 'em5406.loadtester.ate.v1'
+        myappid = 'powersupply.ate.v1'
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(myappid)
     except Exception as e:
         print(f"Note: Could not set AppUserModelID: {e}")

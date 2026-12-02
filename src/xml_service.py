@@ -1,6 +1,6 @@
-"""EM-5406 XML Transfer service: sends finished XML reports to the MES folder.
+"""Power Supply ATE XML Transfer service: sends finished XML reports to the MES folder.
 
-Runs as its own windowless program (`EM5406_XmlTransfer.exe`), separate from the
+Runs as its own windowless program (`PowerSupply_ATE_XmlTransfer.exe`), separate from the
 GUI, so reports keep moving when the GUI is closed and after a restart. Windows
 starts it at logon (Task Scheduler, see `install_xml_service_task.cmd`); the GUI
 also starts it if it finds it is not running.
@@ -39,7 +39,7 @@ def mutex_name() -> str:
     import hashlib
 
     key = str(user_data_path()).lower().encode("utf-8")
-    return "Local\\EM5406_xml_transfer_" + hashlib.sha1(key).hexdigest()[:12]
+    return "Local\\PowerSupply_ATE_xml_transfer_" + hashlib.sha1(key).hexdigest()[:12]
 
 
 def _log_line(message: str) -> None:
@@ -56,11 +56,11 @@ def _log_line(message: str) -> None:
 
 
 def _cycle_seconds() -> float:
-    """60 s (customer requirement). EM5406_XML_CYCLE_SECONDS overrides it for automated tests only."""
+    """60 s (customer requirement). PSATE_XML_CYCLE_SECONDS overrides it for automated tests only."""
     from logic.xml_transfer import CYCLE_SECONDS
 
     try:
-        return max(1.0, float(os.environ.get("EM5406_XML_CYCLE_SECONDS", CYCLE_SECONDS)))
+        return max(1.0, float(os.environ.get("PSATE_XML_CYCLE_SECONDS", CYCLE_SECONDS)))
     except ValueError:
         return float(CYCLE_SECONDS)
 

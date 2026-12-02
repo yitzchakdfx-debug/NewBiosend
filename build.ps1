@@ -1,16 +1,16 @@
-# Build the EM-5406 Tester with PyInstaller.
+# Build the Power Supply ATE with PyInstaller.
 #
 # Usage (from repo root):
 #     .\build.ps1
 #
 # Produces:
-#     dist\EM5406_Tester\EM5406_Tester.exe   - launcher
-#     dist\EM5406_Tester\_internal\...    - runtime (DLLs, pyd, bundled assets)
-#     dist\EM5406_Tester\.env             - runtime config (copied in below)
+#     dist\PowerSupply_ATE\PowerSupply_ATE.exe   - launcher
+#     dist\PowerSupply_ATE\_internal\...    - runtime (DLLs, pyd, bundled assets)
+#     dist\PowerSupply_ATE\.env             - runtime config (copied in below)
 #     build\                           - PyInstaller intermediates (safe to delete)
 #
-# Ship the WHOLE dist\EM5406_Tester folder (zip it). The user runs
-# EM5406_Tester.exe inside the folder; on first launch the app creates a
+# Ship the WHOLE dist\PowerSupply_ATE folder (zip it). The user runs
+# PowerSupply_ATE.exe inside the folder; on first launch the app creates a
 # sibling 'data\' directory for the SQLite DB, PDF results, encrypted
 # logs, and the app.lock single-instance file.
 #
@@ -43,10 +43,10 @@ if (Test-Path dist)  { Remove-Item -Recurse -Force dist }
 
 # Build using the spec (do NOT pass --onefile/--windowed etc. - those
 # come from the spec).
-& $py -m PyInstaller --noconfirm --clean EM5406_Tester.spec
+& $py -m PyInstaller --noconfirm --clean PowerSupply_ATE.spec
 
-$bundle = Join-Path $PSScriptRoot "dist\EM5406_Tester"
-$exe    = Join-Path $bundle "EM5406_Tester.exe"
+$bundle = Join-Path $PSScriptRoot "dist\PowerSupply_ATE"
+$exe    = Join-Path $bundle "PowerSupply_ATE.exe"
 if (-not (Test-Path $exe)) {
     throw "Build finished but $exe was not produced. Check the PyInstaller output above."
 }
@@ -68,5 +68,5 @@ Write-Host ""
 Write-Host "Done. Bundle folder: $bundle  ($bundleSizeMB MB total)"
 Write-Host "Launcher: $exe"
 Write-Host ""
-Write-Host "To deploy on another machine: zip the dist\EM5406_Tester folder, copy it over, unzip anywhere, double-click EM5406_Tester.exe."
+Write-Host "To deploy on another machine: zip the dist\PowerSupply_ATE folder, copy it over, unzip anywhere, double-click PowerSupply_ATE.exe."
 Write-Host "On first launch the app creates a sibling 'data\' folder for the database and reports."

@@ -58,7 +58,7 @@ _SETPOINT_UNITS: dict[str, str] = {
 }
 
 #: Most measurement points one test may have: the MES XML schema delivered
-#: with the program (EM5406_Tester_Report.xsd) allows Measurement1..20.
+#: with the program (PowerSupply_ATE_Report.xsd) allows Measurement1..20.
 MAX_TIME_POINTS = 20
 
 _MS_PER_MIN = 60000.0

@@ -34,7 +34,7 @@ MES_TEXT = {
     "ok": "MES: Available",
     "down": "MES: Unavailable",
     "reconnecting": "MES: transfer service stopped",
-    # EM5406_XmlTransfer.exe not in the installation folder: it cannot be
+    # PowerSupply_ATE_XmlTransfer.exe not in the installation folder: it cannot be
     # started, so nothing is sent until the software is reinstalled.
     "missing": "MES: transfer service missing - reinstall",
     "unknown": "MES: checking...",

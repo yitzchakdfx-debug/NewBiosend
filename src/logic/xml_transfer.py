@@ -47,8 +47,8 @@ MES_UNAVAILABLE_TEXT = (
     "transferred automatically after communication is restored."
 )
 
-#: The service program shipped next to EM5406_Tester.exe.
-SERVICE_EXE_NAME = "EM5406_XmlTransfer.exe"
+#: The service program shipped next to PowerSupply_ATE.exe.
+SERVICE_EXE_NAME = "PowerSupply_ATE_XmlTransfer.exe"
 
 #: Shown when that program is not in the installation folder (deleted or not
 #: installed): the GUI cannot start it, so nothing reaches MES until it is back.
@@ -391,14 +391,14 @@ def start_service() -> bool:
     it sees the service has stopped. A second copy exits at once (mutex), so a
     start while one is already running is harmless. Returns False when the
     service program is missing (see `service_missing`).
-    EM5406_XML_SERVICE_AUTOSTART=0 turns this off (automated tests).
+    PSATE_XML_SERVICE_AUTOSTART=0 turns this off (automated tests).
     """
     import subprocess
     import sys
 
     from paths import is_frozen
 
-    if os.environ.get("EM5406_XML_SERVICE_AUTOSTART", "1").strip() == "0":
+    if os.environ.get("PSATE_XML_SERVICE_AUTOSTART", "1").strip() == "0":
         return False
     if service_running():
         return False
